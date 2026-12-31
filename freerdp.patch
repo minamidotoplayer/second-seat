@@ -109,3 +109,44 @@
  
  	BIO_set_data(bio, ptr);
  	BIO_set_flags(bio, BIO_FLAGS_SHOULD_RETRY);
+--- a/channels/drdynvc/client/drdynvc_main.h
++++ b/channels/drdynvc/client/drdynvc_main.h
+@@ -54,6 +54,8 @@
+ 	wHashTable* listeners;
+ 	wHashTable* channelsById;
+ 	wStreamPool* pool;
++	/* Keep large reassembly buffers out of the incoming packet queue. */
++	wStreamPool* reassembly;
+ } DVCMAN;
+ 
+ typedef struct
+--- a/channels/drdynvc/client/drdynvc_main.c
++++ b/channels/drdynvc/client/drdynvc_main.c
+@@ -393,6 +393,10 @@
+ 	if (!dvcman->pool)
+ 		goto fail;
+ 
++	dvcman->reassembly = StreamPool_New(TRUE, 1600);
++	if (!dvcman->reassembly)
++		goto fail;
++
+ 	dvcman->listeners = HashTable_New(TRUE);
+ 	if (!dvcman->listeners)
+ 		goto fail;
+@@ -725,6 +729,7 @@
+ 	ArrayList_Free(dvcman->plugin_names);
+ 	HashTable_Free(dvcman->listeners);
+ 
++	StreamPool_Free(dvcman->reassembly);
+ 	StreamPool_Free(dvcman->pool);
+ 	free(dvcman);
+ }
+@@ -1313,7 +1318,7 @@
+ 	if (channel->dvc_data)
+ 		Stream_Release(channel->dvc_data);
+ 
+-	channel->dvc_data = StreamPool_Take(channel->dvcman->pool, 1600);
++	channel->dvc_data = StreamPool_Take(channel->dvcman->reassembly, 1600);
+ 
+ 	if (!channel->dvc_data)
+ 	{

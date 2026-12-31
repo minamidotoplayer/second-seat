@@ -41,7 +41,9 @@ For an existing installation, running the built installer with `/quiet` and **no
 
 The service and tray stay available while the seat is closed. Opening the seat starts three more processes. The link handles sign-in and input. Two media workers handle picture and sound, one in each Windows session. WASAPI runs on its own threads. Windows, the second user's apps and transient helpers for display changes are separate from these five processes.
 
-Input readers reuse their buffers. The default profile does no periodic game scans. The RDP client retains frame acknowledgements while the visible picture travels over a shared GPU texture. See the [original engineering notes](FINDINGS.md) for the tradeoffs.
+Input readers reuse their buffers. The default profile does no periodic game scans. The viewer batches window changes that arrive together during app launches. The RDP client retains frame acknowledgements while the visible picture travels over a shared GPU texture. See the [original engineering notes](FINDINGS.md) for the tradeoffs.
+
+The FreeRDP patch keeps large reassembled messages in a separate pool so that queued channel packets can reuse small buffers. After a patch update, apply the current patch to a clean FreeRDP source tree and rebuild the libraries before running `build.cmd`.
 
 ## What changes in Windows
 
@@ -65,7 +67,10 @@ Run these commands from the repository root. They exercise the HID decoder, prof
 .\tests\input.cmd
 .\tests\settings.cmd
 .\tests\windows.cmd
+.\tests\pools.cmd
 ```
+
+The pool test needs the built WinPR libraries. It checks message contents and compares the total capacity of shared and separate buffers for simulated packet queues. The numbers cover only the test streams. To measure the whole process, compare private working sets during comparable live sessions.
 
 Live validation requires a separate Windows sign-in, two monitors and spare devices. Check audio routing, actual frame delivery, input isolation and recovery on the target machine before relying on the build.
 

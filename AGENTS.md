@@ -49,6 +49,7 @@ Goal: `freerdp\dist` with `include`, `lib` and `bin`, built from source with our
    - `libfreerdp/core/childsession.c`, **needed**: the pipe is opened overlapped, but the write passes no `OVERLAPPED`, while a read is
      always pending on the same handle. The write gets its own event and waits with `GetOverlappedResult`.
    - `channels/rdpsnd/client/winmm/rdpsnd_winmm.c`, optional: picks the output device by name. Used only with `ear=0`, the old sound path.
+   - `channels/drdynvc/client/drdynvc_main.c` and `drdynvc_main.h` keep large reassembled messages separate from the incoming packet pool. This patch was tested with FreeRDP 3.35.1.
 3. Put x64 MSVC builds of OpenSSL and zlib into `freerdp\ssl` as `include`, `lib`, `bin`. Any source will do. We took the conda-forge
    packages `openssl`, `zlib` and `libzlib` for win-64 (their `Library` folder has exactly this layout); vcpkg should do too, we have not tried it.
 4. Run `.\build-freerdp.cmd`. It ends with `BUILT` after a few minutes. `'vswhere.exe' is not recognized` on the way comes from Visual Studio's
@@ -160,5 +161,6 @@ Stuck, or fixed something others will hit too? Report fork-specific problems to 
 | `SeatSetup.cs`, `SeatDesign.cs` | The setup: the window, `/quiet`, `/remove` |
 | `seateye.cpp` | Test helper: records what arrives inside the seat |
 | `tests\input.cmd` | Checks how HID reports become keys and buttons. Needs neither the service nor a keyboard |
+| `tests\pools.cmd` | Compares stream capacity and payload integrity with the built WinPR library |
 
 Whatever the program changes in Windows goes into `changed.json` **before** it is changed. That is what makes it safe to crash. Keep it that way.
