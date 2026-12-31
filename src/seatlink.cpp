@@ -22,11 +22,34 @@ static int knob(const char* name, int otherwise) { auto at = tune.find(std::stri
 
 static std::string utf8(const wchar_t* w) { int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr); std::string s(n, 0); WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr); s.resize(n - 1); return s; }
 
+// Back-pressure only the unused RDP graphics stream. The displayed picture
+// and WASAPI travel directly between the media workers. FreeRDP acknowledges
+// every completed frame on its asynchronous DVC worker after this callback.
+static volatile LONG pace;
+static UINT pacedEnd(RdpgfxClientContext*, const RDPGFX_END_FRAME_PDU*) {
+    static thread_local ULONGLONG previous = 0;
+    const auto now = GetTickCount64();
+    const auto elapsed = now - previous;
+    constexpr ULONGLONG period = 180;
+    if (InterlockedCompareExchange(&pace, 0, 0) && elapsed < period)
+        Sleep(static_cast<DWORD>(period - elapsed));
+    previous = GetTickCount64();
+    return CHANNEL_RC_OK;
+}
+
 static UINT mute(RdpgfxClientContext*, BOOL*, BOOL* acknowledge) { *acknowledge = knob("ack", 1); return CHANNEL_RC_OK; }
 
 static void opened(void*, const ChannelConnectedEventArgs* e) {
     note("channel %s", e->name); if (strcmp(e->name, RDPGFX_DVC_CHANNEL_NAME)) return;
-    auto pictures = (RdpgfxClientContext*)e->pInterface; if (knob("see", 0)) gdi_graphics_pipeline_init(link->gdi, pictures); else pictures->OnOpen = mute;
+    auto pictures = (RdpgfxClientContext*)e->pInterface; if (knob("see", 0)) gdi_graphics_pipeline_init(link->gdi, pictures); else {
+        pictures->OnOpen = mute;
+        if (knob("ack", 1) && knob("ear", 1) &&
+            !freerdp_settings_get_bool(link->settings, FreeRDP_SynchronousDynamicChannels))
+        {
+            pictures->EndFrame = pacedEnd;
+            note("asynchronous graphics pacing available");
+        }
+    }
 }
 
 static DWORD WINAPI ledger(void*) {
@@ -48,6 +71,8 @@ static BOOL ready(freerdp* i) {
 }
 
 #define API extern "C" __declspec(dllexport)
+
+API void LinkPace(int enabled) { InterlockedExchange(&pace, enabled ? 1 : 0); }
 
 API int LinkOpen(const wchar_t* log, const wchar_t* user, const wchar_t* password, int width, int height, int scale, const wchar_t* sound, const wchar_t* tuning) {
     tune = utf8(tuning); if (knob("log", 0)) SetEnvironmentVariableW(L"WLOG_FILTER", L"com.freerdp.channels.rdpsnd.client:DEBUG");

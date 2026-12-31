@@ -18,6 +18,7 @@ class SeatConfig
     public string user, monitor, size, sound, hold; public int scale = 100; public string tune = ""; public string[] devices, games;
     public Dictionary<string, int> refreshRates = new Dictionary<string, int>();
     public string[] pauseDevices = new string[0];
+    public bool reduceCpu;
     public bool OwnSound { get { return !Regex.IsMatch(tune ?? "", @"\bear=0\b"); } }
     public bool TracksGames { get { return !string.IsNullOrEmpty(hold) && games != null && games.Length > 0; } }
 
@@ -97,7 +98,7 @@ class Link
 
     public void Connect(SeatConfig seat, string password)
     {
-        to.WriteLine(new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "user", seat.user }, { "password", password }, { "size", seat.size }, { "scale", seat.scale }, { "sound", seat.sound ?? "" }, { "tune", seat.tune ?? "" } }));
+        to.WriteLine(new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "user", seat.user }, { "password", password }, { "size", seat.size }, { "scale", seat.scale }, { "sound", seat.sound ?? "" }, { "tune", seat.tune ?? "" }, { "reduceCpu", seat.reduceCpu } }));
         new Thread(() =>
         {
             try
@@ -149,7 +150,8 @@ class Seat
 
     public void Command(string what, uint session)
     {
-        if (what != "open" && what != "close" && what != "release" && !Regex.IsMatch(what, @"^(test( load \d{1,4})?|see)$")) return;
+        if (session == 0 || (open && session != owner)) return;
+        if (what != "cpu on" && what != "cpu off" && what != "open" && what != "close" && what != "release" && !Regex.IsMatch(what, @"^(test( load \d{1,4})?|see)$")) return;
         Files.Note(what + " asked from session " + session); if (what == "open") owner = session; Interlocked.Exchange(ref asked, what); wake.Set();
     }
 
@@ -163,6 +165,7 @@ class Seat
             wake.WaitOne(open ? 500 : Timeout.Infinite);
             if (stopping) break;
             var now = Interlocked.Exchange(ref asked, null);
+            if (open && (now == "cpu on" || now == "cpu off")) { link.Tell(now); now = null; }
             if (now == "see" && open) { link.Tell("see"); now = null; }
             if (now == "open" && !open) Guard(Open);
             else if (now == "close") Guard(() => { var undo = Files.Changed(); if (open || undo == null || !undo.parked) Close("", open); });
