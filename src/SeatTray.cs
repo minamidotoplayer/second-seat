@@ -8,6 +8,73 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
+// The menu uses the native notification-area keyboard and focus behavior.
+sealed class SeatMenu : ContextMenuStrip
+{
+    internal SeatMenu(ToolStripMenuItem state, ToolStripMenuItem action, ToolStripMenuItem release, ToolStripMenuItem settings)
+    {
+        ShowImageMargin = false;
+        Font = new Font("Segoe UI Semibold", 10);
+        Padding = new Padding(6);
+        if (!SystemInformation.HighContrast) Renderer = new PaintMenu();
+        Items.AddRange(new ToolStripItem[] { state, new ToolStripSeparator(), action, release, settings });
+        foreach (ToolStripMenuItem entry in new[] { state, action, release, settings })
+            entry.Padding = new Padding(24, 8, 24, 8);
+    }
+
+    sealed class PaintMenu : ToolStripRenderer
+    {
+        static readonly Color paper = Color.FromArgb(29,35,41), accent = Color.FromArgb(255,123,65);
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(paper); }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using (var line = new Pen(Color.FromArgb(69,78,87))) e.Graphics.DrawRectangle(line,0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1);
+        }
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (e.Item.Enabled && e.Item.Selected)
+                using (var b = new SolidBrush(Color.FromArgb(55,64,72))) e.Graphics.FillRectangle(b,0,0,e.Item.Width,e.Item.Height);
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            var head = e.Item.Owner.Items[0] == e.Item;
+            var text = head ? accent : e.Item.Enabled ? Color.WhiteSmoke : Color.FromArgb(155,164,170);
+            var g = e.Graphics;
+            int offset = (int)(35 * g.DpiX / 96f);
+            var before = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TranslateTransform(offset / 2f, e.Item.Height / 2f);
+            g.ScaleTransform(g.DpiX / 96f, g.DpiY / 96f);
+            using (var p = new Pen(text, 1.5f)) using (var b = new SolidBrush(text))
+            {
+                if (head) g.FillEllipse(b,-4,-4,8,8);
+                else if (e.Item == e.Item.Owner.Items[2])
+                {
+                    if (e.Text == "Close seat" || e.Text == "Cancel") g.FillRectangle(b,-5,-5,10,10);
+                    else g.FillPolygon(b, new[] {new Point(-4,-6),new Point(6,0),new Point(-4,6)});
+                }
+                else if (e.Item == e.Item.Owner.Items[3])
+                {
+                    g.DrawArc(p,-6,-6,12,12,0,290);
+                    g.DrawLines(p,new[] {new Point(-1,-9),new Point(3,-5),new Point(-2,-3)});
+                }
+                else
+                    for (int i = -1; i <= 1; ++i) {
+                        g.DrawLine(p,-7,i*5,7,i*5);
+                        g.FillEllipse(b,i == 0 ? 1 : -5,i*5-2,4,4);
+                    }
+            }
+            g.Restore(before);
+            TextRenderer.DrawText(g, e.Text, e.TextFont, new Rectangle(offset,0,e.Item.Width-offset,e.Item.Height), text,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            using (var p = new Pen(Color.FromArgb(63,72,80))) e.Graphics.DrawLine(p,8,e.Item.Height/2,e.Item.Width-8,e.Item.Height/2);
+        }
+    }
+}
+
 class SeatTray : ApplicationContext
 {
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
@@ -22,7 +89,7 @@ class SeatTray : ApplicationContext
     SeatTray()
     {
         ui.CreateControl(); var handle = ui.Handle;
-        icon.ContextMenuStrip = new ContextMenuStrip(); icon.ContextMenuStrip.Items.AddRange(new ToolStripItem[] { state, new ToolStripSeparator(), act, release, settings });
+        icon.ContextMenuStrip = new SeatMenu(state, act, release, settings);
         icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(icon, null); };
         act.Click += (s, e) => Ask(phase == Phase.Open || phase == Phase.Opening ? "close" : "open");
         release.Click += (s, e) => Ask("release");
@@ -69,21 +136,22 @@ class SeatTray : ApplicationContext
 
     void Draw()
     {
-        var quiet = Color.FromArgb(140, 140, 140); var busy = phase == Phase.Opening || phase == Phase.Closing;
-        var own = phase == Phase.Open ? Color.FromArgb(46, 190, 90) : phase == Phase.Failed ? Color.FromArgb(225, 70, 60) : phase == Phase.Parked || busy && lit ? Color.FromArgb(240, 170, 30) : quiet;
+        var quiet = Color.FromArgb(171, 181, 190); var busy = phase == Phase.Opening || phase == Phase.Closing;
+        var own = phase == Phase.Open ? Color.FromArgb(46, 190, 90) : phase == Phase.Failed ? Color.FromArgb(225, 70, 60) : phase == Phase.Parked || busy && lit ? Color.FromArgb(255, 170, 50) : busy ? quiet : Color.FromArgb(255, 115, 57);
         using (var picture = new Bitmap(32, 32)) using (var g = Graphics.FromImage(picture))
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias; Monitor(g, quiet, 1, false); Monitor(g, own, 17, phase != Phase.Closed);
+            g.SmoothingMode = SmoothingMode.AntiAlias; Monitor(g, quiet, 1, 3, false); Monitor(g, own, 12, 11, phase != Phase.Closed);
             var fresh = picture.GetHicon(); var old = icon.Icon; icon.Icon = (Icon)Icon.FromHandle(fresh).Clone(); DestroyIcon(fresh); if (old != null) old.Dispose();
         }
     }
 
-    static void Monitor(Graphics g, Color color, int x, bool filled)
+    static void Monitor(Graphics g, Color color, int x, int y, bool filled)
     {
         using (var pen = new Pen(color, 3)) using (var brush = new SolidBrush(color))
         {
-            if (filled) g.FillRectangle(brush, x, 6, 14, 14); else g.DrawRectangle(pen, x + 1.5f, 7.5f, 11, 11);
-            g.FillRectangle(brush, x + 5, 20, 4, 4); g.FillRectangle(brush, x + 2, 24, 10, 3);
+            g.FillRectangle(Brushes.Black, x, y, 19, 14);
+            if (filled) g.FillRectangle(brush, x, y, 19, 14); else g.DrawRectangle(pen, x + 1.5f, y + 1.5f, 16, 11);
+            g.FillRectangle(brush, x + 7, y + 14, 5, 3); g.FillRectangle(brush, x + 3, y + 17, 13, 3);
         }
     }
 

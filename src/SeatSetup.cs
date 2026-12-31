@@ -22,8 +22,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Second seat setup")]
-[assembly: AssemblyProduct("Second seat")]
+[assembly: AssemblyTitle("Second Seat setup")]
+[assembly: AssemblyProduct("Second Seat")]
 [assembly: AssemblyVersion("0.1.1.0")]
 
 class Choice
@@ -246,13 +246,13 @@ static class Setup
         using (var k = Registry.LocalMachine.OpenSubKey(Dumps)) if (k == null) using (var fresh = Registry.LocalMachine.CreateSubKey(Dumps)) { fresh.SetValue("DumpFolder", Crash); fresh.SetValue("DumpType", 2); fresh.SetValue("DumpCount", 2); }
 
         var exe = Path.Combine(Bin, "Seat.exe");
-        Run("sc.exe", (Installed ? "config" : "create") + " Seat binPath= \"\\\"" + exe + "\\\" service " + owner.Value + "\" start= auto DisplayName= \"Second seat\"");
+        Run("sc.exe", (Installed ? "config" : "create") + " Seat binPath= \"\\\"" + exe + "\\\" service " + owner.Value + "\" start= auto DisplayName= \"Second Seat\"");
         Run("sc.exe", "failure Seat reset= 86400 actions= restart/2000/restart/5000/restart/30000");
         using (var k = Registry.Users.CreateSubKey(owner.Value + Autostart)) k.SetValue("Seat", "\"" + exe + "\"");
         using (var k = Registry.LocalMachine.CreateSubKey(Programs))
         {
-            foreach (var v in new Dictionary<string, string> { { "DisplayName", "Second seat" }, { "DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3) }, { "DisplayIcon", exe }, { "Publisher", "second-seat contributors" },
-                { "URLInfoAbout", "https://github.com/cziberpv/second-seat" }, { "ModifyPath", "\"" + Kept + "\"" }, { "UninstallString", "\"" + Kept + "\" /remove" }, { "QuietUninstallString", "\"" + Kept + "\" /remove /quiet" } }) k.SetValue(v.Key, v.Value);
+            foreach (var v in new Dictionary<string, string> { { "DisplayName", "Second Seat" }, { "DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3) }, { "DisplayIcon", exe }, { "Publisher", "second-seat contributors" },
+                { "URLInfoAbout", "https://github.com/minamidotoplayer/second-seat" }, { "ModifyPath", "\"" + Kept + "\"" }, { "UninstallString", "\"" + Kept + "\" /remove" }, { "QuietUninstallString", "\"" + Kept + "\" /remove /quiet" } }) k.SetValue(v.Key, v.Value);
             k.SetValue("NoRepair", 1); k.SetValue("EstimatedSize", (int)(Directory.GetFiles(Bin).Sum(f => new FileInfo(f).Length) / 1024));
         }
         Service().Start(); Process.Start("explorer.exe", "\"" + exe + "\"");
@@ -284,8 +284,8 @@ static class Setup
             if (!quiet && !remove) { Application.Run(new SetupForm()); return 0; }
             if (remove)
             {
-                if (!quiet && MessageBox.Show("Remove Second seat? The Windows account of the second person and their files stay.", "Second seat", MessageBoxButtons.OKCancel) != DialogResult.OK) return 0;
-                Remove(); if (!quiet) MessageBox.Show("Second seat is removed.", "Second seat");
+                if (!quiet && MessageBox.Show("Remove Second Seat? The Windows account of the second person and their files stay.", "Second Seat", MessageBoxButtons.OKCancel) != DialogResult.OK) return 0;
+                Remove(); if (!quiet) MessageBox.Show("Second Seat is removed.", "Second Seat");
             }
             else
             {
@@ -294,53 +294,40 @@ static class Setup
             }
             File.AppendAllText(Log, remove ? "removed" : "installed"); return 0;
         }
-        catch (Exception e) { File.AppendAllText(Log, "FAILED " + e); if (!quiet) MessageBox.Show(e.Message, "Second seat", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+        catch (Exception e) { File.AppendAllText(Log, "FAILED " + e); if (!quiet) MessageBox.Show(e.Message, "Second Seat", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
     }
 }
 
-class SetupForm : Form
+partial class SetupForm : Form
 {
     [StructLayout(LayoutKind.Sequential)] struct Watch { public ushort Page, Usage; public int Flags; public IntPtr Window; }
     [DllImport("user32", SetLastError = true)] static extern bool RegisterRawInputDevices(Watch[] what, int count, int size);
     [DllImport("user32")] static extern int GetRawInputData(IntPtr input, uint what, byte[] data, ref int size, int header);
 
-    readonly TableLayoutPanel table = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 3, Padding = new Padding(18, 14, 18, 14) };
     readonly ComboBox monitor = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }, sound = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }, user = new ComboBox();
-    readonly ComboBox refresh = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Refresh rate" };
-    readonly CheckBox pauseMouse = new CheckBox { Text = "Pause mouse", AutoSize = true }, pauseKeyboard = new CheckBox { Text = "Pause keyboard", AutoSize = true };
+    readonly ComboBox refresh = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly CheckBox pauseMouse = new SeatSwitch("mouse"), pauseKeyboard = new SeatSwitch("keyboard");
     readonly SeatConfig profile;
     bool fillingRates;
-    readonly TextBox password = new TextBox { UseSystemPasswordChar = true }; readonly Label mouse = new Label(), keyboard = new Label(), said = new Label { AutoSize = true }, about = new Label { ForeColor = SystemColors.GrayText, AutoSize = true, Margin = new Padding(3, 0, 3, 8) };
-    readonly Button findMouse = new Button { Text = "Find" }, findKeyboard = new Button { Text = "Find" }, go = new Button { Text = Setup.Installed ? "Save changes" : "Install" };
+    readonly TextBox password = new TextBox { UseSystemPasswordChar = true };
+    readonly Label mouse = new Label(), keyboard = new Label(), said = new Label(), about = new Label();
+    readonly Button findMouse = new SeatButton("Find", "find", "light"), findKeyboard = new SeatButton("Find", "find", "light");
+    readonly Button go = new SeatButton(Setup.Installed ? "Save changes" : "Install", "check", "main");
     readonly Dictionary<string, object> settings = Setup.Current; readonly SecurityIdentifier owner = Account.AtTheScreen();
     string mouseId, keyboardId; IntPtr clicked; Label wanted; int moved; bool done;
 
-    static readonly Font Big = new Font("Segoe UI", 15), Usual = new Font("Segoe UI", 10);
-
     public SetupForm()
     {
-        Text = "Second Seat"; Font = Usual; AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi; AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
         profile = new JavaScriptSerializer().ConvertToType<SeatConfig>(settings);
         if (profile.refreshRates == null) profile.refreshRates = new Dictionary<string, int>();
-        FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
-
-        BackColor = Color.White;
-        Wide(new Label { Text = "Seat settings", Font = Big, AutoSize = true, Margin = new Padding(3, 0, 3, 10) });
-        Row("Monitor", monitor, null); Row("Refresh rate", refresh, null); Row("Sound output", sound, null);
-        Row("Mouse", mouse, findMouse); Row("Keyboard", keyboard, findKeyboard);
-        var options = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        options.Controls.Add(pauseMouse); options.Controls.Add(pauseKeyboard); Row("Pause on close", options, null);
-        Wide(new Label { Text = "Resume on next open or choose Release devices in the tray.", AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 0, 3, 12) });
-        Row("Windows account", user, null); Row("Password", password, null);
-        Wide(about); user.TextChanged += (s, e) => Explain();
-        Wide(said); go.AutoSize = true; go.Padding = new Padding(14, 3, 14, 3); go.Anchor = AnchorStyles.Right; table.Controls.Add(go); table.SetColumnSpan(go, 3); Controls.Add(table);
-
-        monitor.DropDown += (s, e) => Fill(monitor, Hardware.SpareMonitors(), null); sound.DropDown += (s, e) => Fill(sound, Hardware.Sounds(), null); monitor.SelectionChangeCommitted += (s, e) => Flash((Choice)monitor.SelectedItem);
+        Design();
+        user.TextChanged += (s, e) => Explain();
+        monitor.DropDown += (s, e) => Fill(monitor, Hardware.SpareMonitors(), null); sound.DropDown += (s, e) => Fill(sound, Hardware.Sounds(), null);
         monitor.SelectedIndexChanged += (s, e) => FillRates();
         refresh.SelectedIndexChanged += (s, e) => {
             var screen = monitor.SelectedItem as Choice; var rate = refresh.SelectedItem as Choice;
             if (fillingRates || screen == null || rate == null) return;
-            int hz = int.Parse(rate.Value);
+            int hz = int.Parse(rate.Value); UpdatePreview();
             if (hz == 0) profile.refreshRates.Remove(screen.Value); else profile.refreshRates[screen.Value] = hz;
         };
         refresh.DropDown += (s, e) => FillRates();
@@ -355,6 +342,7 @@ class SetupForm : Form
         var paused = profile.pauseDevices ?? new string[0]; pauseMouse.Checked = paused.Contains(mouseId); pauseKeyboard.Checked = paused.Contains(keyboardId);
         FillRates();
         if (monitor.Items.Count == 0) Say("Connect and turn on a second monitor.", true);
+        else Say("", false);
     }
 
     bool Shared { get { return mouseId != null && mouseId == keyboardId; } }
@@ -372,6 +360,7 @@ class SetupForm : Form
             refresh.SelectedIndex = rates.IndexOf(wanted) + 1;
             refresh.Enabled = rates.Count > 0;
         } finally { refresh.EndUpdate(); fillingRates = false; }
+        UpdatePreview();
     }
 
     string Was(string key) { return settings.ContainsKey(key) ? settings[key] as string : null; }
@@ -381,16 +370,8 @@ class SetupForm : Form
     void Explain()
     {
         var name = user.Text.Trim(); var exists = user.Items.Cast<string>().Any(u => u.Equals(name, StringComparison.OrdinalIgnoreCase));
-        about.Text = name == "" ? "Choose a local account or type a new name." : !exists ? "A new account named " + name + " will be created." : Remembered ? "Leave the password blank to keep the saved password." : "Enter the Windows password for " + name + ".";
+        about.Text = name == "" ? "Choose a local account or type a new name." : !exists ? "A new account named " + name + " will be created." : Remembered ? "Leave blank to keep your saved password." : "Enter the Windows password for " + name + ".";
     }
-
-    void Row(string name, Control what, Button button)
-    {
-        table.Controls.Add(new Label { Text = name, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 16, 6) }); what.Width = 400; what.Anchor = AnchorStyles.Left; what.Margin = new Padding(3, 5, 3, 5); table.Controls.Add(what);
-        if (button == null) table.SetColumnSpan(what, 2); else { button.AutoSize = true; table.Controls.Add(button); var label = (Label)what; label.AutoEllipsis = true; label.TextAlign = ContentAlignment.MiddleLeft; }
-    }
-
-    void Wide(Label label) { label.MaximumSize = new Size(620, 0); table.Controls.Add(label); table.SetColumnSpan(label, 3); }
 
     void Fill(ComboBox box, List<Choice> choices, string chosen)
     {
@@ -400,13 +381,18 @@ class SetupForm : Form
         box.Items.Clear(); box.Items.AddRange(choices.ToArray()); box.SelectedItem = same ?? (choices.Count == 1 ? choices[0] : null);
     }
 
-    void Say(string text, bool bad) { said.Text = text; said.ForeColor = bad ? Color.Firebrick : SystemColors.ControlText; }
+    void Say(string text, bool bad)
+    {
+        if (text == "") text = Setup.Installed ? "When the seat opens, your apps move\nto the main display." :
+            "Installs a Windows service and changes USB drivers while the seat is in use.";
+        said.Text = text; tip.SetToolTip(said, text); said.ForeColor = bad ? Color.Firebrick : Ink.Sub;
+    }
 
     void Flash(Choice choice)
     {
         var screen = choice == null ? null : Hardware.ScreenOf(choice); if (screen == null) return;
-        var sign = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Bounds = screen.Bounds, BackColor = Color.FromArgb(24, 60, 40), TopMost = true, ShowInTaskbar = false };
-        sign.Controls.Add(new Label { Text = "Second seat", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.White, Font = new Font("Segoe UI", 60) });
+        var sign = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Bounds = screen.Bounds, BackColor = Ink.Rail, TopMost = true, ShowInTaskbar = false };
+        sign.Controls.Add(new Label { Text = "02  /  " + choice.Name, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Ink.Orange, Font = new Font("Bahnschrift", 44, FontStyle.Bold) });
         var end = new System.Windows.Forms.Timer { Interval = 1500, Enabled = true }; end.Tick += (s, e) => { end.Dispose(); sign.Dispose(); }; sign.Show(this); Activate();
     }
 
@@ -466,14 +452,14 @@ class SetupForm : Form
         if (selected == 0) profile.refreshRates.Remove(screen.Value);
         updated["refreshRates"] = profile.refreshRates;
         updated["pauseDevices"] = new[] { pauseMouse.Checked ? mouseId : null, pauseKeyboard.Checked ? keyboardId : null }.Where(x => x != null).Distinct().ToArray();
-        var secret = password.Text; table.Enabled = false; Say("Saving…", false);
+        var secret = password.Text; saving = true; table.Enabled = false; Say("Saving…", false);
         try {
             await Task.Run(() => Setup.Install(updated, secret));
             password.Clear();
-            done = true; go.Text = "Done"; Say("Saved. Changes take effect next time you open the seat.", false);
-            foreach (Control c in table.Controls) if (c != go && !(c is Label)) c.Enabled = false;
+            done = true; go.Text = "Done"; cancel.Visible = false; Say("Saved. Changes apply on the next open.", false);
+            foreach (Control c in table.Controls) if (c is SeatField || c is SeatSwitch || c == findMouse || c == findKeyboard) c.Enabled = false;
         }
         catch (Exception e) { File.AppendAllText(Setup.Log, "FAILED " + e); Say(e.Message, true); }
-        table.Enabled = true;
+        saving = false; table.Enabled = true;
     }
 }

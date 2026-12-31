@@ -14,7 +14,7 @@ set opt=/nologo /nowarn:0649 /utf8output /codepage:65001 /platform:x64 /target:w
 set seat=SeatTray.cs SeatService.cs SeatLink.cs SeatInput.cs SeatDoor.cs SeatPause.cs Session.cs UsbDevice.cs
 %csc% %opt% /out:..\dist\Seat.exe %seat% || exit /b 1
 copy /y ..\THIRD-PARTY.txt ..\dist >nul
-set setup=%opt% /main:Setup /win32manifest:setup.manifest /r:System.IO.Compression.dll /r:System.DirectoryServices.AccountManagement.dll SeatSetup.cs %seat%
+set setup=%opt% /main:Setup /win32manifest:setup.manifest /r:System.IO.Compression.dll /r:System.DirectoryServices.AccountManagement.dll SeatSetup.cs SeatDesign.cs %seat%
 %csc% /out:..\dist\Setup.exe %setup% || exit /b 1
 %WINDIR%\System32\tar.exe -a -cf %TEMP%\seat-dist.zip -C ..\dist . || exit /b 1
 %csc% /out:..\SecondSeatSetup.exe /resource:%TEMP%\seat-dist.zip,dist %setup% || exit /b 1
