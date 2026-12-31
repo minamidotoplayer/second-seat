@@ -289,20 +289,20 @@ struct Herd {
 // Topmost windows across the whole desktop (the Snipping Tool's dimming) must not cover the neighbour's game.
 class Uncovered {
     static inline HWND seat;
-    static inline ULONGLONG pending, sweep;
+    static inline SeatWindows::WindowEvents events;
     HWINEVENTHOOK shown = watch(EVENT_OBJECT_SHOW), front = watch(EVENT_SYSTEM_FOREGROUND), order = watch(EVENT_OBJECT_REORDER),
         restored = watch(EVENT_SYSTEM_MINIMIZEEND), moved = watch(EVENT_SYSTEM_MOVESIZEEND);
     static HWINEVENTHOOK watch(DWORD event) { return SetWinEventHook(event, event, nullptr, changed, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS); }
     static void CALLBACK changed(HWINEVENTHOOK, DWORD event, HWND w, LONG object, LONG, DWORD, DWORD) {
-        if (event != EVENT_OBJECT_REORDER && w && object == OBJID_WINDOW && !pending)
-            pending = GetTickCount64() + 180; // let a launching application settle before moving it
-        if (event != EVENT_SYSTEM_MINIMIZEEND && event != EVENT_SYSTEM_MOVESIZEEND && cover()) raise();
+        events.record(event, w && object == OBJID_WINDOW, GetTickCount64());
     }
     static HWND cover() {
-        RECT mine, theirs, both; GetWindowRect(seat, &mine);
+        RECT mine, theirs, both;
+        if (!GetWindowRect(seat, &mine)) return nullptr;
         for (HWND w = GetWindow(seat, GW_HWNDPREV); w; w = GetWindow(w, GW_HWNDPREV)) {
+            if (!IsWindowVisible(w) || !GetWindowRect(w, &theirs) || !IntersectRect(&both, &mine, &theirs)) continue;
             DWORD cloaked = 0; DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
-            if (IsWindowVisible(w) && !cloaked && GetWindowRect(w, &theirs) && IntersectRect(&both, &mine, &theirs)) return w;
+            if (!cloaked) return w;
         }
         return nullptr;
     }
@@ -313,8 +313,8 @@ public:
     // WinEvent callbacks run on this message-pump thread. Coalesce bursts and
     // use a slow fallback for apps that reposition themselves without a focus event.
     void check(const RECT& screen, ULONGLONG now) {
-        if ((!pending || now < pending) && now < sweep) return;
-        pending = 0; sweep = now + 15000;
+        if (events.takeCover() && cover()) raise();
+        if (!events.takeSweep(now)) return;
         MONITORINFO home{sizeof(home)};
         if (GetMonitorInfoW(MonitorFromPoint({}, MONITOR_DEFAULTTOPRIMARY), &home)) {
             int count = SeatWindows::moveFrom(screen, home.rcMonitor);
@@ -337,7 +337,7 @@ void show(ULONGLONG end, const wchar_t* wanted) {
             auto d = deviceOn(a); if (FAILED(d.as<ID3D11Device1>()->OpenSharedResourceByName(Frame, Access, IID_PPV_ARGS(shared.put())))) return false;
             dev = d; describe("view", a); return true;
         };
-        while (!eachAdapter(attach) && GetTickCount64() < end) { pump(); herd(r); Sleep(100); }
+        while (!eachAdapter(attach) && GetTickCount64() < end) { pump(); herd(r); uncovered.check(r, GetTickCount64()); Sleep(100); }
         if (!shared) return;
         auto key = shared.as<IDXGIKeyedMutex>(); com_ptr<ID3D11DeviceContext> ctx; dev->GetImmediateContext(ctx.put());
         D3D11_TEXTURE2D_DESC td{}; shared->GetDesc(&td); note("showing %ux%u at %ld,%ld", td.Width, td.Height, r.left, r.top);

@@ -10,6 +10,31 @@
 // Run only on the owner's desktop. A monitor can change its handle and origin
 // when Windows gives the seat its own corner, so resolve both ends on each pass.
 namespace SeatWindows {
+// Out-of-context events arrive on the viewer's message-pump thread. During
+// a browser launch many callbacks can describe the same change in z-order.
+class WindowEvents {
+    bool cover = false;
+    ULONGLONG pending = 0, sweep = 0;
+public:
+    void record(DWORD event, bool window, ULONGLONG now) {
+        if (event != EVENT_SYSTEM_MINIMIZEEND && event != EVENT_SYSTEM_MOVESIZEEND) cover = true;
+        if (event != EVENT_OBJECT_REORDER && window && !pending) pending = now + 180;
+    }
+
+    bool takeCover() {
+        bool due = cover;
+        cover = false;
+        return due;
+    }
+
+    bool takeSweep(ULONGLONG now) {
+        if ((!pending || now < pending) && now < sweep) return false;
+        pending = 0;
+        sweep = now + 15000;
+        return true;
+    }
+};
+
 inline RECT fit(RECT r, RECT from, RECT to) {
     LONG width = std::min(r.right - r.left, to.right - to.left);
     LONG height = std::min(r.bottom - r.top, to.bottom - to.top);
