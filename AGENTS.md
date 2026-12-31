@@ -16,10 +16,9 @@ OpenSSL 4.1.1 builds too; we have not run it.
 
 If `Get-Service Seat` finds a service, the program is already installed, and installing with a new `seat.json` replaces its settings. Ask first.
 
-You are about to install a service that runs as SYSTEM, signs in a second account and takes a keyboard and a mouse away from
-Windows while the seat is open. Tell them that, and settle these with them, because you cannot know the answers:
+You are about to install a service that runs as SYSTEM, signs in a second account and optionally takes dedicated USB input devices while the seat is open. Shared mode keeps input attached to Windows. Tell them that, and settle these with them, because you cannot know the answers:
 
-- **Which keyboard and mouse belong to the second seat.** Do not guess from the device list: many mice also show up as keyboards.
+- **Shared or dedicated controls.** Skip USB selection for shared input. For dedicated controls identify the second keyboard and mouse. Do not guess from the device list: many mice also show up as keyboards.
   List the devices, ask the person to unplug one, list again.
 - **Which monitor and which sound output** belong to it. The monitor should be plugged into the graphics card that will run the
   seat's games: Settings > System > Display > Advanced display names the card of each monitor.
@@ -88,6 +87,12 @@ The person can run `SecondSeatSetup.exe` and choose everything in its window. To
 | `sound` | A unique part of the output's name. Empty: the default output of the PC | `Get-PnpDevice -Class AudioEndpoint -PresentOnly`. If two outputs have the same name, rename one in Settings > Sound |
 | `refreshRates` | Optional per-display refresh rate in Hz. Omit a monitor to follow Windows | Settings > Refresh rate |
 | `pauseDevices` | USB IDs to keep inactive after closing | Settings > Pause on close |
+| `shareInput` | Switch one mouse and keyboard between sessions. Leaves stored USB IDs intact | Display & input |
+| `appsOnly` | Use the launcher and request Explorer exit in the child session | Session & apps |
+| `startApps` | Up to 24 local absolute paths to executable files for the child account | Session & apps |
+| `stopComponents` | Optional subset of `Widgets`, `PhoneExperienceHost` and `GameBar` to close once | Session & apps |
+| `reduceCpu` | Pace acknowledgements on the extra RDP graphics stream | System |
+| `autoStart` | Configure the service and tray during setup. Read the actual service startup type when editing | System |
 | `tune` | Leave `gfx=1 ack=1`. Other values crashed things, see FINDINGS | |
 | `hold`, `games` | Optional: while one of `games` runs in the seat, the file `hold` exists. For pausing background GPU jobs | |
 
