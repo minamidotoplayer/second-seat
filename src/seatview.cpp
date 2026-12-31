@@ -1,4 +1,5 @@
 #include "seat.h"
+#include "SeatWindows.h"
 #include <sddl.h>
 #include <d3dcompiler.h>
 #include <dwmapi.h>
@@ -234,7 +235,14 @@ int setApart(const std::wstring& wanted) {
 
     // When the seat takes the primary screen, Windows still needs a source at (0,0).
     auto atOrigin = [&](const auto& p) { auto pos = now.modes[p.sourceInfo.modeInfoIdx].sourceMode.position; return pos.x == 0 && pos.y == 0; };
-    if (std::none_of(others.begin(), others.end(), atOrigin)) {
+    auto home = std::find_if(others.begin(), others.end(), atOrigin);
+    if (home == others.end()) home = others.begin();
+    // An inactive or cloned screen does not have any windows of its own.
+    if (std::any_of(now.paths.begin(), now.paths.end(), [&](const auto& p) { return same(p.sourceInfo, own[0].sourceInfo); })) {
+        auto count = SeatWindows::moveFrom(monitor(screenOf(own[0]).c_str()), monitor(screenOf(*home).c_str()));
+        if (count) note("moved %d owner windows before layout change", count);
+    }
+    if (!atOrigin(*home)) {
         const auto origin = now.modes[others.front().sourceInfo.modeInfoIdx].sourceMode.position;
         for (auto& m : now.modes) if (m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
             m.sourceMode.position.x -= origin.x; m.sourceMode.position.y -= origin.y;
@@ -293,6 +301,18 @@ void show(ULONGLONG end, const wchar_t* wanted) {
     HWND w = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"SeatView", L"Seat view", WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, nullptr, nullptr);
     BOOL stay = TRUE; DwmSetWindowAttribute(w, DWMWA_EXCLUDED_FROM_PEEK, &stay, sizeof stay);
     ShowWindow(w, SW_SHOWNOACTIVATE); Uncovered uncovered(w);
+    // Applications can reopen at a saved position behind the picture. Keep
+    // enumeration off the presentation thread, including during reconnects.
+    std::thread([screen, end] {
+        while (GetTickCount64() < end) {
+            MONITORINFO home{sizeof(home)};
+            if (GetMonitorInfoW(MonitorFromPoint({}, MONITOR_DEFAULTTOPRIMARY), &home)) {
+                int count = SeatWindows::moveFrom(monitor(screen.c_str()), home.rcMonitor);
+                if (count) note("moved %d owner windows", count);
+            }
+            Sleep(1000);
+        }
+    }).detach();
     AnySeat owner; auto ready = signal(Ready, owner), renewed = signal(Renewed, owner); HANDLE wait[] = {renewed.get(), ready.get()}; Meter meter{"shown"}; Herd herd;
     while (GetTickCount64() < end) try {
         com_ptr<ID3D11Device> dev; com_ptr<ID3D11Texture2D> shared;
