@@ -22,6 +22,14 @@ sealed class SeatMenu : ContextMenuStrip
             entry.Padding = new Padding(24, 8, 24, 8);
     }
 
+    internal void Extra(params ToolStripMenuItem[] items)
+    {
+        foreach (var item in items) {
+            item.Padding=new Padding(24,8,24,8);
+            Items.Insert(Items.Count-1,item);
+        }
+    }
+
     sealed class PaintMenu : ToolStripRenderer
     {
         static readonly Color paper = Color.FromArgb(29,35,41), accent = Color.FromArgb(255,123,65);
@@ -53,11 +61,14 @@ sealed class SeatMenu : ContextMenuStrip
                     if (e.Text == "Close seat" || e.Text == "Cancel") g.FillRectangle(b,-5,-5,10,10);
                     else g.FillPolygon(b, new[] {new Point(-4,-6),new Point(6,0),new Point(-4,6)});
                 }
-                else if (e.Item == e.Item.Owner.Items[3])
+                else if (e.Item.Text == "Release devices")
                 {
                     g.DrawArc(p,-6,-6,12,12,0,290);
                     g.DrawLines(p,new[] {new Point(-1,-9),new Point(3,-5),new Point(-2,-3)});
                 }
+                else if (e.Item.Text == "Stop service") g.DrawRectangle(p, -5,-5,10,10);
+                else if (e.Item.Text.StartsWith("Switch")) { g.DrawLine(p,-7,-3,7,-3); g.DrawLine(p,7,3,-7,3); g.DrawLine(p,7,-3,4,-6); g.DrawLine(p,-7,3,-4,6); }
+                else if (e.Item.Text.StartsWith("Start desktop")) { g.DrawRectangle(p,-7,-6,14,9); g.DrawLine(p,0,3,0,6); g.DrawLine(p,-4,6,4,6); }
                 else
                     for (int i = -1; i <= 1; ++i) {
                         g.DrawLine(p,-7,i*5,7,i*5);
@@ -83,15 +94,23 @@ class SeatTray : ApplicationContext
     readonly NotifyIcon icon = new NotifyIcon { Visible = true }; readonly Control ui = new Control();
     readonly ToolStripMenuItem state = new ToolStripMenuItem { Enabled = false }, act = new ToolStripMenuItem();
     readonly ToolStripMenuItem release = new ToolStripMenuItem("Release devices"), settings = new ToolStripMenuItem("Settings…");
+    readonly ToolStripMenuItem stop = new ToolStripMenuItem("Stop service"), swap = new ToolStripMenuItem("Switch input    Ctrl + Alt + F10"),
+        desktop = new ToolStripMenuItem("Start desktop on seat 2");
     readonly System.Windows.Forms.Timer blink = new System.Windows.Forms.Timer { Interval = 450 };
     Phase phase = Phase.Closed; bool lit = true, known; volatile StreamWriter service; readonly SeatPause pause = new SeatPause();
 
     SeatTray()
     {
         ui.CreateControl(); var handle = ui.Handle;
-        icon.ContextMenuStrip = new SeatMenu(state, act, release, settings);
+        var menu = new SeatMenu(state, act, release, settings);
+        menu.Extra(swap,desktop,stop);
+        icon.ContextMenuStrip = menu;
+        swap.Click += (s,e) => { SharedInput.AllowFromTray(); Ask("switch"); };
+        desktop.Click += (s,e) => Ask("desktop");
+        stop.Click += (s,e) => Manage(false);
+        stop.ToolTipText = "Stop the service and release connected devices. Use the desktop shortcut to restart.";
         icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(icon, null); };
-        act.Click += (s, e) => Ask(phase == Phase.Open || phase == Phase.Opening ? "close" : "open");
+        act.Click += (s, e) => { if (service == null) Manage(true); else Ask(phase == Phase.Open || phase == Phase.Opening ? "close" : "open"); };
         release.Click += (s, e) => Ask("release");
         settings.Click += (s, e) =>
         {
@@ -100,6 +119,21 @@ class SeatTray : ApplicationContext
         };
         blink.Tick += (s, e) => { lit = !lit; Draw(); };
         Show(Phase.Failed, "The service is not responding"); new Thread(Listen) { IsBackground = true }.Start();
+    }
+
+    async void Manage(bool start)
+    {
+        try {
+            stop.Enabled = act.Enabled = false;
+            using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(Files.Bin,"Setup.exe"), start ? "/start-service" : "/stop-service") { UseShellExecute=true })) {
+                await System.Threading.Tasks.Task.Run(() => p.WaitForExit());
+                if (p.ExitCode == 0 && !start) { icon.Visible=false; icon.Dispose(); ExitThread(); return; }
+            }
+        } catch (System.ComponentModel.Win32Exception e) {
+            if (e.NativeErrorCode != 1223) icon.ShowBalloonTip(5000, "Second Seat", e.Message,ToolTipIcon.Error);
+        }
+        stop.Enabled = act.Enabled = true;
     }
 
     void Ask(string what) { try { var to = service; if (to != null) to.WriteLine(what); } catch (IOException) { } }
@@ -123,13 +157,19 @@ class SeatTray : ApplicationContext
 
     void Show(Phase now, string text)
     {
-        var fell = now == Phase.Failed && phase != Phase.Failed && known; phase = now;
+        var fell = now == Phase.Failed && service != null && phase != Phase.Failed && known; phase = now;
         pause.Observe(service == null ? (Phase?)null : now);
         var name = now == Phase.Open ? "Open" : now == Phase.Opening ? "Opening" : now == Phase.Closing ? "Closing" : now == Phase.Failed ? "Error" : now == Phase.Parked ? "Devices paused" : "Closed";
         state.Text = "Second Seat · " + name + (text == "" ? "" : " · " + text); icon.Text = state.Text.Length < 64 ? state.Text : state.Text.Substring(0, 62) + "…";
         act.Text = now == Phase.Open ? "Close seat" : now == Phase.Opening ? "Cancel" : now == Phase.Failed ? "Try again" : "Open seat"; act.Enabled = now != Phase.Closing;
         release.Visible = now == Phase.Parked || now == Phase.Failed && File.Exists(Path.Combine(Files.Data, "changed.json"));
-        settings.Enabled = now == Phase.Closed || now == Phase.Parked || now == Phase.Failed;
+        settings.Enabled = SeatConfig.CanStop(now);
+        stop.Visible = service != null && settings.Enabled;
+        desktop.Visible = swap.Visible = false;
+        if (service == null) { act.Text = "Start service"; state.Text = icon.Text = "Second Seat · Offline"; }
+        if (now == Phase.Open) try {
+            var profile = Files.Config(); swap.Visible = profile.shareInput; desktop.Visible = profile.appsOnly;
+        } catch (Exception) { }
         blink.Enabled = now == Phase.Opening || now == Phase.Closing; lit = true; Draw();
         if (fell) icon.ShowBalloonTip(15000, "Second Seat", text, ToolTipIcon.Warning);
     }
@@ -168,6 +208,7 @@ static class Program
     {
         if (a.Length > 0 && a[0] == "service") System.ServiceProcess.ServiceBase.Run(new SeatService(a[1]));
         else if (a.Length > 0 && a[0] == "link") SeatLink.Run(a[1], a[2]);
+        else if (a.Length == 1 && (a[0] == "workspace" || a[0] == "shell")) SeatApps.Run(a[0] == "shell");
         else SeatTray.Run();
     }
 }

@@ -74,7 +74,7 @@ static BOOL ready(freerdp* i) {
 
 API void LinkPace(int enabled) { InterlockedExchange(&pace, enabled ? 1 : 0); }
 
-API int LinkOpen(const wchar_t* log, const wchar_t* user, const wchar_t* password, int width, int height, int scale, const wchar_t* sound, const wchar_t* tuning) {
+API int LinkOpen(const wchar_t* log, const wchar_t* user, const wchar_t* password, int width, int height, int scale, const wchar_t* sound, const wchar_t* tuning, int appsOnly) {
     tune = utf8(tuning); if (knob("log", 0)) SetEnvironmentVariableW(L"WLOG_FILTER", L"com.freerdp.channels.rdpsnd.client:DEBUG");
     if (!journal) journal = _wfsopen(log, L"w", _SH_DENYWR); std::wstring folder = log; folder.resize(folder.find_last_of(L'\\'));
     SetEnvironmentVariableW(L"WLOG_APPENDER", L"FILE"); SetEnvironmentVariableW(L"WLOG_LEVEL", L"WARN"); SetEnvironmentVariableW(L"WLOG_FILEAPPENDER_OUTPUT_FILE_PATH", folder.c_str()); SetEnvironmentVariableW(L"WLOG_FILEAPPENDER_OUTPUT_FILE_NAME", L"freerdp.log");
@@ -88,6 +88,12 @@ API int LinkOpen(const wchar_t* log, const wchar_t* user, const wchar_t* passwor
     flag(FreeRDP_ExtSecurity, false); // a child session never sends the Early User Authorization result, and the logon hangs
     text(FreeRDP_Domain, pc); text(FreeRDP_Username, utf8(user)); text(FreeRDP_Password, utf8(password)); flag(FreeRDP_AutoLogonEnabled, true);
 
+    if (appsOnly) {
+        wchar_t self[MAX_PATH]{};
+        DWORD length = GetModuleFileNameW(nullptr, self, MAX_PATH);
+        if (length && length < MAX_PATH)
+            text(FreeRDP_AlternateShell, "\"" + utf8(self) + "\" shell");
+    }
     // Disable the unused client decoder before FreeRDP allocates its codecs.
     // Keep graphics negotiation and frame acknowledgements for the child desktop.
     flag(FreeRDP_DeactivateClientDecoding, !knob("see", 0));

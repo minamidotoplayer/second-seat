@@ -11,7 +11,7 @@ copy /y "%rdp%\dist\bin\*.dll" ..\dist >nul & copy /y "%rdp%\ssl\bin\*.dll" ..\d
 cl /nologo /D_CRT_SECURE_NO_WARNINGS /EHsc /std:c++17 /O2 /MT /utf-8 /Fo%TEMP%\ /Fe..\dist\seateye.exe seateye.cpp user32.lib gdi32.lib dwmapi.lib winmm.lib /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup || exit /b 1
 set csc=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set opt=/nologo /nowarn:0649 /utf8output /codepage:65001 /platform:x64 /target:winexe /win32icon:seat.ico /r:System.Web.Extensions.dll /r:System.ServiceProcess.dll /r:System.Security.dll
-set seat=SeatTray.cs SeatService.cs SeatLink.cs SeatInput.cs SeatDoor.cs SeatPause.cs Session.cs UsbDevice.cs
+set seat=SeatTray.cs SharedInput.cs SeatApps.cs SeatService.cs SeatLink.cs SeatInput.cs SeatDoor.cs SeatPause.cs Session.cs UsbDevice.cs
 %csc% %opt% /out:..\dist\Seat.exe %seat% || exit /b 1
 copy /y ..\THIRD-PARTY.txt ..\dist >nul
 set setup=%opt% /main:Setup /win32manifest:setup.manifest /r:System.IO.Compression.dll /r:System.DirectoryServices.AccountManagement.dll SeatSetup.cs SeatDesign.cs %seat%

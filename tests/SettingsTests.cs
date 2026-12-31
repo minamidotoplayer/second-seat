@@ -49,6 +49,26 @@ class SettingsTests
         undo = new Changed { devices = seat.devices.ToList() };
         undo.ReturnDevices(seat.devices, returned.Add, Console.WriteLine);
         Check(undo.parked && undo.devices.SequenceEqual(seat.devices), "both devices remain off");
+        Check(!old.shareInput && !old.appsOnly && old.startApps.Length == 0 && !old.reduceCpu, "older profiles retain desktop and input behavior");
+        seat.shareInput = true;
+        Check(seat.ActiveDevices.Length == 0 && seat.devices.Length == 2, "shared mode leaves the old USB picks intact");
+        seat.shareInput = false;
+        Check(seat.ActiveDevices.Length == 2, "dedicated devices can return without reselection");
+        var empty = new Changed { devices = new List<string>{"offline"} };
+        empty.ReturnDevices(null, x => { throw new Exception(); }, Console.WriteLine, x => false);
+        Check(empty.parked && empty.devices.Single() == "offline" && empty.Inactive, "do not lose unplugged WinUSB recovery state");
+        empty.session = 4;
+        Check(!empty.Inactive, "an active child always blocks updates");
+        Check(!SeatConfig.CanStop(Phase.Open) && !SeatConfig.CanStop(Phase.Opening) && SeatConfig.CanStop(Phase.Parked), "service stop guard");
+        Check(!SeatApps.ValidProgram(@"\\server\apps\demo.exe") && !SeatApps.ValidProgram("cmd.exe") &&
+              !SeatApps.ValidProgram(@"C:\bin\x.exe -unsafe") && SeatApps.ValidProgram(@"C:\Local Tools\Player.exe"), "local application paths only");
+        Check(!SeatApps.MayStop("lsass") && !SeatApps.MayStop("dwm") && !SeatApps.MayStop("explorer") && SeatApps.MayStop("Widgets"), "optional components are explicitly scoped");
+        Check(!SeatApps.IsTarget(1,1,1) && !SeatApps.IsTarget(0,0,1) && SeatApps.IsTarget(7,7,1) && !SeatApps.IsTarget(1,7,1), "only the second session");
+        var toggles = new List<string>();
+        var keys = new SharedButtons((k,down,repeat) => toggles.Add(k + "/" + down + "/" + repeat), (flags,x,y) => toggles.Add("mouse" + flags));
+        keys.Key(17, true); keys.Key(17, true); keys.Key(70, false); keys.Buttons(1); keys.Release(); keys.Release();
+        Check(toggles.SequenceEqual(new[]{"17/1/0","17/1/1","mouse36864","17/0/0","mouse4096"}), "focus loss releases held keyboard and mouse exactly once");
+        Check(SharedButtons.Scan(0x14b0000) == 0x14b && SharedButtons.Scan(0x1e0000) == 0x1e, "extended keys and letters");
         if (errors == 0) Console.WriteLine("Settings and device tests passed.");
         return errors;
     }

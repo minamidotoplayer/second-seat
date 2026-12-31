@@ -18,7 +18,10 @@ class SeatConfig
     public string user, monitor, size, sound, hold; public int scale = 100; public string tune = ""; public string[] devices, games;
     public Dictionary<string, int> refreshRates = new Dictionary<string, int>();
     public string[] pauseDevices = new string[0];
-    public bool reduceCpu;
+    public bool shareInput, reduceCpu, appsOnly;
+    public string[] startApps = new string[0], stopComponents = new string[0];
+    public string[] ActiveDevices { get { return shareInput || devices == null ? new string[0] : devices; } }
+    public static bool CanStop(Phase phase) { return phase == Phase.Closed || phase == Phase.Parked || phase == Phase.Failed; }
     public bool OwnSound { get { return !Regex.IsMatch(tune ?? "", @"\bear=0\b"); } }
     public bool TracksGames { get { return !string.IsNullOrEmpty(hold) && games != null && games.Length > 0; } }
 
@@ -46,13 +49,15 @@ class Changed
     public string monitor;
     public List<string> devices = new List<string>(); public List<Setting> settings = new List<Setting>(); public bool children, parked; public int boot; public uint session, owner;
 
+    public bool Inactive { get { return session == 0 && owner == 0 && settings.Count == 0 && monitor == null; } }
+
     // Only keep devices already claimed by this seat. No WinUSB reader remains after the link exits.
-    public List<string> ReturnDevices(string[] keep, Action<string> give, Action<string> log)
+    public List<string> ReturnDevices(string[] keep, Action<string> give, Action<string> log, Func<string, bool> present = null)
     {
         var pending = new List<string>(); var failed = new List<string>();
         foreach (var id in devices.Distinct())
         {
-            if (keep != null && keep.Contains(id)) { pending.Add(id); continue; }
+            if ((keep != null && keep.Contains(id)) || (present != null && !present(id))) { pending.Add(id); continue; }
             try { give(id); }
             catch (Exception e) { log(id + " did not return: " + e.Message); pending.Add(id); failed.Add(id); }
         }
@@ -98,7 +103,7 @@ class Link
 
     public void Connect(SeatConfig seat, string password)
     {
-        to.WriteLine(new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "user", seat.user }, { "password", password }, { "size", seat.size }, { "scale", seat.scale }, { "sound", seat.sound ?? "" }, { "tune", seat.tune ?? "" }, { "reduceCpu", seat.reduceCpu } }));
+        to.WriteLine(new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "user", seat.user }, { "password", password }, { "size", seat.size }, { "scale", seat.scale }, { "sound", seat.sound ?? "" }, { "tune", seat.tune ?? "" }, { "appsOnly", seat.appsOnly }, { "reduceCpu", seat.reduceCpu } }));
         new Thread(() =>
         {
             try
@@ -151,7 +156,7 @@ class Seat
     public void Command(string what, uint session)
     {
         if (session == 0 || (open && session != owner)) return;
-        if (what != "cpu on" && what != "cpu off" && what != "open" && what != "close" && what != "release" && !Regex.IsMatch(what, @"^(test( load \d{1,4})?|see)$")) return;
+        if (what != "desktop" && what != "switch" && what != "cpu on" && what != "cpu off" && what != "open" && what != "close" && what != "release" && !Regex.IsMatch(what, @"^(test( load \d{1,4})?|see)$")) return;
         Files.Note(what + " asked from session " + session); if (what == "open") owner = session; Interlocked.Exchange(ref asked, what); wake.Set();
     }
 
@@ -159,13 +164,29 @@ class Seat
 
     public void Run()
     {
-        Guard(() => { foreach (var name in new[] { "SeatInput", "seatview" }) foreach (var p in Process.GetProcessesByName(name)) p.Kill(); Restore(); });
+        Guard(() => {
+            var was = Files.Changed();
+            if (was != null && was.owner != 0 && was.boot == Boot()) {
+                // A hard service crash can leave the presentation window alive.
+                foreach (var p in Process.GetProcessesByName("seatview")) using (p) try {
+                    if ((p.SessionId == was.owner || p.SessionId == was.session) &&
+                        Path.Combine(Files.Bin,"seatview.exe").Equals(p.MainModule.FileName,StringComparison.OrdinalIgnoreCase))
+                        p.Kill();
+                } catch (Exception e) { Files.Note("Media cleanup: " + e.Message); }
+            }
+            if (Restore()) board.Show(Phase.Parked, "");
+        });
         while (!stopping)
         {
             wake.WaitOne(open ? 500 : Timeout.Infinite);
             if (stopping) break;
             var now = Interlocked.Exchange(ref asked, null);
-            if (open && (now == "cpu on" || now == "cpu off")) { link.Tell(now); now = null; }
+            if (open && now == "desktop") {
+                try { Session.Start(inside, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), ""); }
+                catch (Exception e) { Files.Note("Cannot start the desktop: " + e.Message); }
+                now = null;
+            }
+            if (open && (now == "switch" || now == "cpu on" || now == "cpu off")) { link.Tell(now); now = null; }
             if (now == "see" && open) { link.Tell("see"); now = null; }
             if (now == "open" && !open) Guard(Open);
             else if (now == "close") Guard(() => { var undo = Files.Changed(); if (open || undo == null || !undo.parked) Close("", open); });
@@ -206,11 +227,14 @@ class Seat
     {
         Step("Looking for the monitor");
         var prior = Files.Changed();
-        if (prior != null && !prior.parked) { Restore(); prior = null; }
+        if (prior != null && !prior.parked) { Restore(); prior = Files.Changed(); }
         var seat = Files.Config(); var who = (SecurityIdentifier)new NTAccount(Environment.MachineName, seat.user).Translate(typeof(SecurityIdentifier));
-        if (prior != null && prior.devices.Except(seat.devices).Any()) { Restore(); prior = null; }
+        var devices = seat.ActiveDevices;
+        if (prior != null && !seat.shareInput && prior.devices.Except(devices).Any()) {
+            Restore(); prior = Files.Changed();
+        }
         // Missing devices must not get recorded as pending driver changes.
-        foreach (var id in seat.devices)
+        foreach (var id in devices)
         {
             var count = UsbDevice.Count(id);
             if (count != 1) throw new Exception(count == 0 ? "Connect USB device " + id + "." : "Multiple devices match " + id + ".");
@@ -220,7 +244,7 @@ class Seat
 
         var frame = new Setting { path = Frames, name = "DWMFRAMEINTERVAL" };
         var prompts = new Setting { path = Prompts, name = "PromptOnSecureDesktop", value = 0 };
-        var changed = new Changed { owner = owner, children = Session.ChildrenAllowed, boot = Boot(), devices = prior == null ? new List<string>() : prior.devices.ToList(), settings = new[] { frame, prompts }.Select(s => new Setting { path = s.path, name = s.name, value = Current(s) }).ToList() };
+        var changed = new Changed { owner = owner, children = Session.ChildrenAllowed, boot = Boot(), devices = prior == null ? new List<string>() : prior.devices.ToList(), settings = (seat.shareInput ? new[] { frame } : new[] { frame, prompts }).Select(s => new Setting { path = s.path, name = s.name, value = Current(s) }).ToList() };
         Files.Remember(changed);
         Session.ChildrenAllowed = true;
         int requested = seat.RateFor(seat.monitor);
@@ -228,7 +252,7 @@ class Seat
         if (answer == 5) throw new Exception("The " + requested + " Hz mode is unavailable. Select Auto in Settings.");
         if (answer < RateBase + 24 || answer > RateBase + 1000) throw new Exception(answer == 3 ? "Monitor " + seat.monitor + " not found. Is it on?" : "Windows did not give up monitor " + seat.monitor);
         hz = answer - RateBase; frame.value = SeatConfig.Interval(hz);
-        Apply(frame); Apply(prompts); Files.Note("display " + hz + " Hz, interval " + frame.value + " ms");
+        Apply(frame); if (!seat.shareInput) Apply(prompts); Files.Note("display " + hz + " Hz, interval " + frame.value + " ms");
 
         Step("Signing in as " + seat.user); Session.AllowUnlock(who); WakeRemoteDesktop(); link.Connect(seat, Files.Password());
         Until(() => link.Inside != null, 60, "Windows did not let " + seat.user + " in");
@@ -236,20 +260,24 @@ class Seat
         if (Session.User(inside) != who) throw new Exception("The wrong user is in the second seat");
         changed.session = inside; changed.monitor = seat.monitor; Files.Remember(changed);
 
-        Step("Waiting for the desktop"); Until(() => Process.GetProcessesByName("explorer").Any(p => p.SessionId == inside), 120, "The desktop did not appear. If " + seat.user + " has never signed in on this PC, do it once the normal way and sign out");
-        Step("Taking the mouse and keyboard");
-        foreach (var d in seat.devices.Distinct())
+        Step("Waiting for the desktop"); Until(() => SeatApps.HasDesktop(inside, seat.appsOnly), 120, "The desktop did not appear. If " + seat.user + " has never signed in on this PC, do it once the normal way and sign out");
+        if (!seat.shareInput) Step("Taking the mouse and keyboard");
+        foreach (var d in devices.Distinct())
         {
             if (changed.devices.Contains(d) && UsbDevice.Claimed(d)) continue;
             if (!changed.devices.Contains(d)) { changed.devices.Add(d); Files.Remember(changed); }
             UsbDevice.Take(d);
         }
         Step("Starting input and picture");
-        if (seat.devices.Length != 0) link.Tell("devices " + string.Join(" ", seat.devices));
+        if (seat.shareInput) link.Tell("shared");
+        else if (seat.ActiveDevices.Length != 0) link.Tell("devices " + string.Join(" ", seat.ActiveDevices));
         // One media process per session. A video restart also reconnects its audio pipe.
         kept.Add(new Kept(inside, "seatview.exe", "send \"" + Path.Combine(Files.Log, "send.log") + "\" " + Forever + " " + seat.CaptureArguments(hz)));
         kept.Add(new Kept(owner, "seatview.exe", "show \"" + Path.Combine(Files.Log, "show.log") + "\" " + Forever + " " + seat.ViewArguments()));
-        pauseOnClose = seat.pauseDevices;
+        pauseOnClose = seat.shareInput ? changed.devices.ToArray() : seat.pauseDevices;
+        if (seat.appsOnly || (seat.startApps != null && seat.startApps.Length > 0) || (seat.stopComponents != null && seat.stopComponents.Length > 0))
+            try { Session.Start(inside, Files.Bin + "Seat.exe", "workspace"); }
+            catch (Exception e) { Files.Note("Cannot start workspace: " + e.Message); }
         open = true; Files.Note("open in session " + inside + " on " + seat.monitor); board.Show(Phase.Open, hz + " Hz · " + DateTime.Now.ToString("HH:mm"));
     }
 
@@ -289,7 +317,8 @@ class Seat
             catch (Exception e) { Files.Note("no way back yet: " + e.Message); if (DateTime.UtcNow > end) throw; Thread.Sleep(1000); }
         }
         if (link.Inside != inside) throw new Exception("The old session did not come back");
-        if (seat.devices.Length != 0) link.Tell("devices " + string.Join(" ", seat.devices));
+        if (seat.shareInput) link.Tell("shared");
+        else if (seat.ActiveDevices.Length != 0) link.Tell("devices " + string.Join(" ", seat.ActiveDevices));
         returned = DateTime.UtcNow; knocks = 0; Files.Note("back in session " + inside); board.Show(Phase.Open, hz + " Hz · " + DateTime.Now.ToString("HH:mm"));
     }
 
@@ -333,7 +362,7 @@ class Seat
         if (was.owner != 0 && was.boot == Boot() && Session.User(was.owner) != null) Arrange("back", was.owner, was.monitor ?? "");
         was.monitor = null;
         was.session = was.owner = 0;
-        var stuck = was.ReturnDevices(keep, UsbDevice.Give, Files.Note);
+        var stuck = was.ReturnDevices(keep, UsbDevice.Give, Files.Note, id => UsbDevice.Count(id) != 0);
         foreach (var s in was.settings) Apply(s);
         if (!was.children) Session.ChildrenAllowed = false;
         Files.Note("restored: " + string.Join(", ", was.settings.Select(s => s.name + "=" + Current(s))));

@@ -10,7 +10,7 @@ using System.Web.Script.Serialization;
 
 static class SeatLink
 {
-    [DllImport("seatlink", CharSet = CharSet.Unicode)] static extern int LinkOpen(string log, string user, string password, int width, int height, int scale, string sound, string tune);
+    [DllImport("seatlink", CharSet = CharSet.Unicode)] static extern int LinkOpen(string log, string user, string password, int width, int height, int scale, string sound, string tune, int appsOnly);
     [DllImport("seatlink")] static extern void LinkRun();
     [DllImport("seatlink")] static extern void LinkPace(int enabled);
     [DllImport("seatlink", CharSet = CharSet.Unicode)] static extern void LinkType(string text);
@@ -34,7 +34,7 @@ static class SeatLink
         var seat = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(order); var size = ((string)seat["size"]).Split('x').Select(int.Parse).ToArray();
         const int NobodyListens = 0x2000c; int why; var patience = Stopwatch.StartNew(); // TermService is "running" a few seconds before it starts to listen
         LinkPace((bool)seat["reduceCpu"] ? 1 : 0);
-        do { why = LinkOpen(Path.Combine(logs, "link.log"), (string)seat["user"], (string)seat["password"], size[0], size[1], Convert.ToInt32(seat["scale"]), (string)seat["sound"], (string)seat["tune"]); }
+        do { why = LinkOpen(Path.Combine(logs, "link.log"), (string)seat["user"], (string)seat["password"], size[0], size[1], Convert.ToInt32(seat["scale"]), (string)seat["sound"], (string)seat["tune"], (bool)seat["appsOnly"] ? 1 : 0); }
         while (why == NobodyListens && patience.Elapsed.TotalSeconds < 20 && Pause(500));
         if (why != 0) { to.WriteLine("error Windows did not let " + seat["user"] + " in, code " + why.ToString("x8")); return; }
 
@@ -55,7 +55,9 @@ static class SeatLink
     static void Obey(string line, string logs)
     {
         var word = line.Split(' ');
-        if (line == "cpu on" || line == "cpu off") LinkPace(line == "cpu on" ? 1 : 0);
+        if (line == "shared") SharedInput.Start();
+        else if (line == "switch") SharedInput.Switch();
+        else if (line == "cpu on" || line == "cpu off") LinkPace(line == "cpu on" ? 1 : 0);
         else if (word[0] == "devices") foreach (var id in word.Skip(1)) new SeatInput(id, Path.Combine(logs, "input-" + id.Replace(':', '-') + ".log"));
         else if (word[0] == "see") LinkSee(Path.Combine(logs, "see.bmp"));
         else if (word[0] == "stir") new Thread(() => Rehearsal.Stir(int.Parse(word[1]))) { Priority = ThreadPriority.Highest }.Start();

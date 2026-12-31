@@ -188,16 +188,77 @@ static class Setup
     // The service has just stopped and its process may be exiting right now. Unpack waits until its files are free.
     static void End(Process p)
     {
-        try { if (p.MainModule.FileName.StartsWith(Bin, StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(10000); } }
+        try { if (string.Equals(Path.GetDirectoryName(p.MainModule.FileName),Bin,StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(10000); } }
         catch (Exception e) { if (!(e is InvalidOperationException || e is Win32Exception)) throw; }
     }
 
-    static void Quiet()
+    public static bool AutoStart
+    {
+        get { using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Seat"))
+            return k == null || Convert.ToInt32(k.GetValue("Start",2)) == 2; }
+    }
+
+    static void Boot(SecurityIdentifier owner, bool enabled)
+    {
+        if (AutoStart != enabled) Run("sc.exe","config Seat start= " + (enabled ? "auto" : "demand"));
+        using (var k = Registry.Users.CreateSubKey(owner.Value + Autostart)) {
+            if (enabled) k.SetValue("Seat", "\"" + Path.Combine(Bin,"Seat.exe") + "\"");
+            else k.DeleteValue("Seat",false);
+        }
+    }
+
+    static void Shortcut(SecurityIdentifier owner, bool remove)
+    {
+        if (!WindowsIdentity.GetCurrent().User.Equals(owner)) return;
+        try {
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            var file = Path.Combine(desktop, "Start Second Seat.lnk");
+            if (File.Exists(file) && (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) return;
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            dynamic link = shell.CreateShortcut(file);
+            if (File.Exists(file)) {
+                if (!Kept.Equals((string)link.TargetPath,StringComparison.OrdinalIgnoreCase) || (string)link.Arguments != "/start-service") return;
+                if (remove) File.Delete(file);
+            } else if (!remove) {
+                link.TargetPath=Kept; link.Arguments="/start-service"; link.WorkingDirectory=Bin;
+                link.IconLocation=Path.Combine(Bin,"Seat.exe") + ",0";
+                link.Description="Start Second Seat and show its tray icon"; link.Save();
+            }
+        } catch (Exception e) { File.AppendAllText(Log,"Could not create or remove the shortcut. " + e.Message + "\r\n"); }
+    }
+
+    static void ControlService(bool start)
+    {
+        if (!Me.Equals(Kept,StringComparison.OrdinalIgnoreCase)) throw new Exception("Use the installed Second Seat shortcut.");
+        using (var svc = Service()) {
+            if (svc == null) throw new Exception("Install Second Seat first.");
+            var limit = TimeSpan.FromSeconds(45);
+            if (start) {
+                if (svc.Status == ServiceControllerStatus.StopPending) svc.WaitForStatus(ServiceControllerStatus.Stopped,limit);
+                if (svc.Status == ServiceControllerStatus.Stopped) svc.Start();
+                svc.WaitForStatus(ServiceControllerStatus.Running,limit);
+                Process.Start("explorer.exe","\"" + Path.Combine(Bin,"Seat.exe") + "\"");
+            } else {
+                var state = Files.Changed();
+                if (state != null && !state.Inactive) throw new Exception("Close the second seat first.");
+                if (svc.Status == ServiceControllerStatus.Running) svc.Stop();
+                svc.WaitForStatus(ServiceControllerStatus.Stopped,limit);
+            }
+        }
+    }
+
+    static bool OfflineOnly(Changed state)
+    {
+        return state != null && state.Inactive && state.devices.Count > 0 && state.devices.All(id => UsbDevice.Count(id) == 0);
+    }
+
+    static void Quiet(bool updating = false)
     {
         var pending = Files.Changed();
-        if (pending != null && !pending.parked) throw new Exception("Close the seat and release the devices in the tray first.");
+        if (pending != null && (!pending.Inactive || (!pending.parked && !(updating && OfflineOnly(pending))))) throw new Exception("Close the seat and release the devices in the tray first.");
         var service = Service(); if (service != null && service.Status != ServiceControllerStatus.Stopped) { service.Stop(); service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30)); }
-        if (Files.Changed() != null)
+        var remaining = Files.Changed();
+        if (remaining != null && !(updating && OfflineOnly(remaining)))
         {
             if (service != null && service.Status == ServiceControllerStatus.Stopped) service.Start();
             throw new Exception("Reconnect the devices and choose Release devices in the tray.");
@@ -236,19 +297,25 @@ static class Setup
         var owner = Account.AtTheScreen(); if (settings == null && !File.Exists(Settings)) throw new Exception("Nothing is installed yet, settings are needed.");
         bool edit = settings != null && Me.Equals(Kept, StringComparison.OrdinalIgnoreCase) && Installed;
         var pending = Files.Changed();
-        if (edit && pending != null && !pending.parked) throw new Exception("Close the seat first.");
+        if (edit && pending != null && (!pending.parked || !pending.Inactive)) throw new Exception("Close the seat first.");
         if (settings != null && password != "") Account.Ready((string)settings["user"], password, owner);
         // The service reads the profile at each open. Editing it need not restart the tray or release paused input.
-        if (edit) { Save(settings, password, owner); return; }
-        Quiet(); Unpack();
+        bool automatic = settings != null && settings.ContainsKey("autoStart") ? Convert.ToBoolean(settings["autoStart"]) : AutoStart;
+        if (edit) {
+            var before = AutoStart;
+            try { Boot(owner,automatic); Save(settings, password, owner); }
+            catch { Boot(owner,before); throw; }
+            return;
+        }
+        Quiet(true); Unpack();
         Directory.CreateDirectory(Files.Log); Allow(Files.Data, true, LocalSystem, FileSystemRights.FullControl, Admins, FileSystemRights.FullControl, Users, FileSystemRights.ReadAndExecute); Allow(Files.Log, false, Users, FileSystemRights.Modify);
         Directory.CreateDirectory(Crash); Allow(Crash, false, Network, FileSystemRights.Modify); if (settings != null) Save(settings, password, owner);
         using (var k = Registry.LocalMachine.OpenSubKey(Dumps)) if (k == null) using (var fresh = Registry.LocalMachine.CreateSubKey(Dumps)) { fresh.SetValue("DumpFolder", Crash); fresh.SetValue("DumpType", 2); fresh.SetValue("DumpCount", 2); }
 
         var exe = Path.Combine(Bin, "Seat.exe");
-        Run("sc.exe", (Installed ? "config" : "create") + " Seat binPath= \"\\\"" + exe + "\\\" service " + owner.Value + "\" start= auto DisplayName= \"Second Seat\"");
+        Run("sc.exe", (Installed ? "config" : "create") + " Seat binPath= \"\\\"" + exe + "\\\" service " + owner.Value + "\" start= " + (automatic ? "auto" : "demand") + " DisplayName= \"Second Seat\"");
         Run("sc.exe", "failure Seat reset= 86400 actions= restart/2000/restart/5000/restart/30000");
-        using (var k = Registry.Users.CreateSubKey(owner.Value + Autostart)) k.SetValue("Seat", "\"" + exe + "\"");
+        Boot(owner,automatic); Shortcut(owner,false);
         using (var k = Registry.LocalMachine.CreateSubKey(Programs))
         {
             foreach (var v in new Dictionary<string, string> { { "DisplayName", "Second Seat" }, { "DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3) }, { "DisplayIcon", exe }, { "Publisher", "second-seat contributors" },
@@ -260,7 +327,7 @@ static class Setup
 
     public static void Remove()
     {
-        var owner = Account.AtTheScreen(); Quiet(); if (Installed) Run("sc.exe", "delete Seat");
+        var owner = Account.AtTheScreen(); Quiet(); Shortcut(owner,true); if (Installed) Run("sc.exe", "delete Seat");
         bool ours; using (var k = Registry.LocalMachine.OpenSubKey(Dumps)) ours = k != null && (string)k.GetValue("DumpFolder") == Crash; if (ours) Registry.LocalMachine.DeleteSubKey(Dumps);
         using (var k = Registry.Users.OpenSubKey(owner.Value + Autostart, true)) if (k != null) k.DeleteValue("Seat", false); Registry.LocalMachine.DeleteSubKey(Programs, false); StepOut();
         foreach (var folder in new[] { Bin, Files.Data }) if (Directory.Exists(folder)) Patiently(() => Directory.Delete(folder, true));
@@ -281,6 +348,7 @@ static class Setup
         try
         {
             Application.EnableVisualStyles();
+            if (args.Length == 1 && (args[0] == "/start-service" || args[0] == "/stop-service")) { ControlService(args[0] == "/start-service"); return 0; }
             if (!quiet && !remove) { Application.Run(new SetupForm()); return 0; }
             if (remove)
             {
@@ -435,28 +503,37 @@ partial class SetupForm : Form
 
     string Missing(Choice screen, Choice ear)
     {
-        if (screen == null) return "Choose a monitor."; if (ear == null) return "Choose an audio output."; if (mouseId == null) return "Find the second mouse."; if (keyboardId == null) return "Find the second keyboard.";
+        if (screen == null) return "Choose a monitor."; if (ear == null) return "Choose an audio output."; if (!sharedInput.Checked && mouseId == null) return "Find the second mouse."; if (!sharedInput.Checked && keyboardId == null) return "Find the second keyboard.";
         if (user.Text.Trim() == "") return "Choose a Windows account."; if (password.Text == "" && !Remembered) return "Enter the Windows password.";
         return ear.Value != "" && Hardware.Sounds().Count(s => s.Name.Contains(ear.Name)) > 1 ? "Multiple outputs match " + ear.Name + ". Rename one in Windows Sound settings." : null;
     }
 
     async Task Install()
     {
-        var screen = monitor.SelectedItem as Choice; var ear = sound.SelectedItem as Choice; var missing = Missing(screen, ear); if (missing != null) { Say(missing, true); return; }
+        var screen = monitor.SelectedItem as Choice; var ear = sound.SelectedItem as Choice; var missing = Missing(screen, ear); if (missing != null) { ShowPage(missing.Contains("Windows") ? 2 : 0); Say(missing, true); return; }
         var rate = refresh.SelectedItem as Choice; int selected = rate == null ? 0 : int.Parse(rate.Value);
         int current;
-        if (selected != 0 && !Hardware.Rates(screen, out current).Contains(selected)) { FillRates(); Say("This mode is no longer available. Choose a different refresh rate.", true); return; }
+        if (selected != 0 && !Hardware.Rates(screen, out current).Contains(selected)) { ShowPage(0); FillRates(); Say("This mode is no longer available. Choose a different refresh rate.", true); return; }
         var updated = new Dictionary<string, object>(settings);
         if (Was("monitor") != screen.Value) { updated["size"] = screen.Size.Width + "x" + screen.Size.Height; updated["scale"] = screen.Scale; }
-        updated["monitor"] = screen.Value; updated["sound"] = ear.Value; updated["user"] = user.Text.Trim(); updated["devices"] = new[] { mouseId, keyboardId }.Distinct().ToArray();
+        updated["monitor"] = screen.Value; updated["sound"] = ear.Value; updated["user"] = user.Text.Trim();
+        updated["shareInput"] = sharedInput.Checked;
+        updated["appsOnly"] = onlyApps.Checked;
+        updated["startApps"] = apps.Items.Cast<string>().ToArray();
+        updated["stopComponents"] = SeatApps.Optional.Where((name,index)=>optional[index].Checked).ToArray();
+        updated["reduceCpu"] = lowCpu.Checked;
+        updated["autoStart"] = autoService.Checked;
+        if (!sharedInput.Checked || (mouseId != null && keyboardId != null)) {
+            updated["devices"] = new[] { mouseId, keyboardId }.Distinct().ToArray();
+            updated["pauseDevices"] = new[] { pauseMouse.Checked ? mouseId : null, pauseKeyboard.Checked ? keyboardId : null }.Where(x => x != null).Distinct().ToArray();
+        }
         if (selected == 0) profile.refreshRates.Remove(screen.Value);
         updated["refreshRates"] = profile.refreshRates;
-        updated["pauseDevices"] = new[] { pauseMouse.Checked ? mouseId : null, pauseKeyboard.Checked ? keyboardId : null }.Where(x => x != null).Distinct().ToArray();
         var secret = password.Text; saving = true; table.Enabled = false; Say("Saving…", false);
         try {
             await Task.Run(() => Setup.Install(updated, secret));
             password.Clear();
-            done = true; go.Text = "Done"; cancel.Visible = false; Say("Saved. Changes apply on the next open.", false);
+            done = true; UpdateList(); go.Text = "Done"; cancel.Visible = false; Say("Saved. Changes apply on the next open.", false);
             foreach (Control c in table.Controls) if (c is SeatField || c is SeatSwitch || c == findMouse || c == findKeyboard) c.Enabled = false;
         }
         catch (Exception e) { File.AppendAllText(Setup.Log, "FAILED " + e); Say(e.Message, true); }

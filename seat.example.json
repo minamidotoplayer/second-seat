@@ -8,5 +8,11 @@
   "devices": ["1234:0001", "1234:0002"],
   "refreshRates": {},
   "pauseDevices": [],
+  "shareInput": false,
+  "appsOnly": false,
+  "startApps": [],
+  "stopComponents": [],
+  "reduceCpu": false,
+  "autoStart": true,
   "tune": "gfx=1 ack=1"
 }
