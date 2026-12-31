@@ -1,120 +1,80 @@
-# second-seat
+# Second Seat
 
-**A second person at the same Windows 11 PC, with their own monitor, keyboard, mouse, sound and Windows account.
-No custom drivers, no patched system files, one graphics card for both.**
+Use one Windows 11 PC with two monitors, two sets of USB input devices and two local accounts. Each person gets a separate desktop and audio output.
 
-**[Download the installer](https://github.com/cziberpv/second-seat/releases/latest/download/SecondSeatSetup.exe)** · [How to use it](#trying-it) · [What it cannot do](#limits)
+This is the **desktop** branch of an independent [fork of cziberpv/second-seat](https://github.com/cziberpv/second-seat). It builds on [the 0.1.1 source](https://github.com/cziberpv/second-seat/commit/f108943f0cf6fa429e9b10295e364dd5fb21a92b) and keeps its WinUSB input path. The `main` branch tracks the upstream version at the time of the fork. The upstream installers have a different interface and device handling.
 
-[![Two people at one PC: one takes a screenshot, the other keeps playing](media/second-seat.gif)](media/second-seat.mp4)
+![Second Seat settings with an example display, audio output, USB devices and account](media/setup.png)
 
-We wanted to play WoW together at home on one PC. ASTER, the commercial multiseat tool we tried, did work, but it broke the
-Snipping Tool, and then its trial ended. So we went looking for how Windows itself could do it. It turned out that nearly
-everything needed is already in the box; this repository is the glue, about 1,700 lines, and
-[**what we found on the way**](FINDINGS.md), which is probably the more useful part.
+[Build and install](#build-and-install) · [Settings](#settings) · [What changes in Windows](#what-changes-in-windows) · [Tests](#tests)
 
-This is a gift, not a product. It has been in use at our home since December 2026. It is published as is: take the
-code, take the ideas, put them into your own project.
+## Settings
 
-## How it works
+Open the tray menu and choose **Settings…** while the seat is closed. This branch uses English for all application text. Windows supplies hardware names and system errors in the system language.
 
-Windows has had *child sessions* since Windows 8: a second desktop session that lives next to yours and is reached over
-a local Remote Desktop connection. That connection is fine for logging in and for input, and too slow for games and
-sound. So only the slow parts go around it.
+- **Monitor** selects the second person's screen. **Identify monitor** briefly labels it. When the seat opens, the first person's windows move off that screen. The viewer also checks for apps that open behind it. When the layout returns, it checks once more. Windows can prevent moving elevated or protected apps. Tool windows, shell overlays and hidden windows are skipped.
+- **Refresh rate** lists progressive modes for the selected monitor's current resolution. **Auto** follows Windows. The profile stores a separate choice for each display. A physical refresh rate of 200 Hz allows up to 200 refreshes per second. Actual frame delivery depends on the application and hardware.
+- **Pause on close** keeps each selected USB device inactive until the next open. **Release devices** in the tray returns them immediately. A shared receiver switches as a unit. The devices stay powered. Stopping the service also tries to return them.
+- **Windows sign-in** accepts an existing local account or a new user name. Leave the password field empty to keep a saved password for the same account.
 
-```mermaid
-flowchart LR
-  subgraph HW1[Second seat]
-    KM[Keyboard, mouse]
-    MON[Monitor]
-    EAR[Headphones]
-  end
-  subgraph YOU[Your session]
-    LINK["<b>Seat.exe link</b><br/>reads USB through WinUSB"]
-    SHOW["<b>seatview show</b><br/>full-screen window"]
-    SPEAK["<b>seatview speak</b>"]
-  end
-  subgraph CHILD["Child session (the other person's account)"]
-    DESK[Desktop, game]
-    SEND["<b>seatview send</b><br/>Desktop Duplication"]
-    HEAR["<b>seatview hear</b><br/>WASAPI loopback"]
-  end
-  KM --> LINK -- "RDP input" --> DESK
-  DESK --> SEND -- "shared GPU texture" --> SHOW --> MON
-  DESK --> HEAR -- "named pipe, 10 ms chunks" --> SPEAK --> EAR
+![Tray menu with paused USB devices](media/tray.png)
+
+## Build and install
+
+Use Windows x64, Visual Studio Build Tools with Desktop development with C++, CMake, Ninja, and the .NET Framework compiler. See [the build guide](AGENTS.md) for the patched FreeRDP 3.x, OpenSSL and zlib dependencies.
+
+```powershell
+git clone --branch desktop https://github.com/minamidotoplayer/second-seat.git
+Set-Location second-seat
+# Prepare the dependencies in steps 1 and 2 of AGENTS.md first.
+.\build.cmd
 ```
 
-| Track | Path | Why this way |
-|---|---|---|
-| Session | `WTSEnableChildSessions`, FreeRDP as a windowless client | No `termsrv` patch: a child session is allowed on a desktop Windows |
-| Input | The seat's mouse and keyboard are switched to Microsoft's inbox `winusb.inf`, read raw, sent as RDP input | Your session never sees them. Not flagged as injected, relative mouse works, so the camera turns normally |
-| Picture | Desktop Duplication inside, a shared keyed-mutex texture, a borderless window outside | The frame never leaves the graphics card |
-| Sound | WASAPI loopback inside, a named pipe, WASAPI outside | About 40 ms instead of about 300 ms through RDP |
+1. Save work on both desktops. Close any active seat before updating. Closing a seat signs the other user out.
+2. Run the locally built `SecondSeatSetup.exe`. Review the changes below before accepting the administrator prompt.
+3. Choose a display, refresh rate and audio output. Select **Find** and move the second mouse. Repeat with the second keyboard.
+4. Choose a separate local Windows account with a password. Select **Install**, then **Open seat** in the tray.
 
-A small Windows service opens and closes the seat, restarts whatever falls over and puts everything back.
-The tray menu lets you open or close the seat, edit settings and return paused devices to Windows.
+For an existing installation, running the built installer with `/quiet` and **no profile argument** updates the program while retaining its settings. This restarts the service. Keep your personal `seat.json`, logs and credentials out of Git.
 
-### Monitor and input settings in this local build
+## Runtime
 
-- Choose **Settings…** from the tray when the seat is closed. **Refresh rate** lists progressive modes for the selected screen's current resolution. **Auto** follows Windows. The profile remembers a separate choice for each monitor in `refreshRates`, keyed by monitor ID. The service checks the physical mode before signing in. Windows uses a whole number of milliseconds for the child desktop, so its rendering rate can differ from the physical refresh rate.
-- Under **Pause on close**, select the mouse or keyboard to leave inactive after a normal close. The profile stores their USB IDs in `pauseDevices`. Each shared receiver is a single device. The selected devices stay bound to WinUSB without an input reader. They are still powered.
-- **Open seat** reuses the devices. **Release devices** releases them to the main desktop without opening a session. Stopping or restarting the service also attempts to return them. If a device was unplugged, reconnect it before retrying.
-- Run `tests\settings.cmd` to check profile handling and device return without switching hardware.
+The service and tray stay available while the seat is closed. Opening the seat starts three more processes. The link handles sign-in and input. Two media workers handle picture and sound, one in each Windows session. WASAPI runs on its own threads. Windows, the second user's apps and transient helpers for display changes are separate from these five processes.
 
-## What it changes in Windows
+Input readers reuse their buffers. The default profile does no periodic game scans. The RDP client retains frame acknowledgements while the visible picture travels over a shared GPU texture. See the [original engineering notes](FINDINGS.md) for the tradeoffs.
 
-| While the seat is open, restored on close (or at the next service start after a crash) | Stays until you uninstall |
+## What changes in Windows
+
+This software installs a service running as LocalSystem. It stores the second account's password using Windows DPAPI with access restricted to administrators and LocalSystem. Use it only on a PC you control.
+
+| Change | Lifetime |
 |---|---|
-| `DWMFRAMEINTERVAL` follows the chosen refresh rate. `PromptOnSecureDesktop` is set to 0 so UAC prompts do not black out both seats. | The `Seat` service and the tray icon in autostart |
-| Child sessions are enabled | Crash dumps for `svchost.exe`, kept in `ProgramData\Seat\crash` |
-| The seat's monitor is moved to touch yours only at a corner, so your mouse cannot wander there | The other user in *Remote Desktop Users*; uninstalling does **not** remove this one |
-| The seat's keyboard and mouse use WinUSB. Paused devices stay assigned until released or reused. | |
+| Child sessions, display layout and compositor frame interval | While the seat is open. The service records the prior settings for recovery. |
+| UAC prompts appear on the interactive desktop instead of the secure desktop | While the seat is open. This reduces prompt isolation. |
+| Selected USB devices use Microsoft's WinUSB driver | Until closed, or until explicitly released if paused. |
+| Seat service, tray autostart and crash dump settings | Until uninstallation. |
+| The local account and its membership in Remote Desktop Users | Remain after uninstalling. |
 
-## What it does in practice
+If a device fails to return, reconnect it and choose **Release devices**. If necessary restart the Seat service. Removing Second Seat in Windows Settings leaves the account and its files.
 
-One PC (Ryzen 7 3700X, RTX 3080 Ti limited to 250 W, Windows 11 Pro 26300), measured in December 2026, mostly single runs:
+## Tests
 
-- Two WoW Forever clients on the one 3080 Ti for 2 h 20 min, second seat at 2560×1440: median 87 fps, 5% low 59, no disconnects.
-- Factorio on the second seat: an hour, median 101 fps.
-- Input: median 0.4 ms from our sender to the program in the seat. Sound: 38 ms from one output to the other.
-- The Snipping Tool works in the first seat and does not dim the second one.
+Run these commands from the repository root. They exercise the HID decoder, profile and recovery logic, media arguments and window placement geometry. They do not start a child session or change USB drivers.
 
-## Limits
+```powershell
+.\tests\input.cmd
+.\tests\settings.cmd
+.\tests\windows.cmd
+```
 
-- **Two seats, not more.** Windows allows one active child session.
-- The seat lives inside your session: sign out and it closes.
-- **Windows build matters.** Signing in a *different* user was refused on 26300.9457 and works on 26300.9974. We tested only Windows 11 Pro.
-- The second account needs a password.
-- Games can tell that they run in a remote session (`SM_REMOTESESSION`). WoW and Factorio do not mind. Kernel anti-cheats: not tested.
-- Only a keyboard and a mouse move to the seat. Gamepads do not, and we have not tried them.
-- Not tested: Win+L, sleep. Other people's hardware: one report so far, [everything works](https://github.com/cziberpv/second-seat/pull/1). Caps Lock and Num Lock lights do not follow the keyboard.
-- The binaries are not signed, so Windows warns about an unknown publisher. Defender's machine learning sometimes takes them for a trojan: a small unsigned
-  program that runs as SYSTEM and moves keyboards between drivers does look like one. On 29 December, two days after the release, it began to quarantine
-  the 0.1.0 setup in our test VM as `Trojan:Win32/Wacatac.B!ml`. 0.1.1 went through the same VM without a complaint that day, but the same can
-  happen to it. If it worries you, build it yourself.
+Live validation requires a separate Windows sign-in, two monitors and spare devices. Check audio routing, actual frame delivery, input isolation and recovery on the target machine before relying on the build.
 
-## Trying it
+## Compatibility
 
-1. For the settings described above, run the locally built `SecondSeatSetup.exe`. The [upstream releases](https://github.com/cziberpv/second-seat/releases) may have different controls.
-2. Choose the monitor and the sound output of the second person. Press *Find* and move their mouse, then repeat for their keyboard.
-3. Choose their Windows account, or type a name and a password for a new one.
-4. Press *Install*, then *Open seat* in the tray menu.
+This branch targets Windows 11 Pro and a single child session. Driver switching requires distinct USB identifiers. Bluetooth-only devices are unsupported. Signing out of the first account also closes the second. Game compatibility varies, especially for titles using kernel anti-cheat. The build is unsigned.
 
-![The setup window: monitor, sound, mouse, keyboard and Windows account of the second person](media/setup.png)
+The original project's [demonstration](media/second-seat.mp4) and [technical findings](FINDINGS.md) refer to upstream builds. No performance guarantee is implied for this branch.
 
-Settings > Apps changes the choice or uninstalls.
+## License
 
-To build it yourself, or if something goes wrong, give it to your AI agent (Claude Code, Codex or another one that can run commands):
-
-> Read AGENTS.md in github.com/cziberpv/second-seat and set up a second seat on this PC.
-
-[AGENTS.md](AGENTS.md) has every step with a way to check it, and works just as well by hand.
-
-If a keyboard or mouse stays dead after a crash, restart the `Seat` service or reboot: it gives the devices back.
-
-## Related work
-
-- [OpenStreamMS](https://github.com/OpenstreamCo/OpenStreamMultiSeat): local seats and Moonlight streaming, more than two seats, an installer. Needs Windows to allow several sessions.
-- [Duo](https://github.com/DuoStream/Duo): streaming to several people at once.
-- [RETSAR](https://github.com/kazah-png/RETSAR): also builds on child sessions.
-
-Made by a human and [Claude](https://claude.com/claude-code), mostly for the fun of the road. MIT license.
+[MIT](LICENSE). Original project by [cziberpv and contributors](https://github.com/cziberpv/second-seat). See [third-party notices](THIRD-PARTY.txt).

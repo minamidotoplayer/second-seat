@@ -26,10 +26,9 @@ Windows while the seat is open. Tell them that, and settle these with them, beca
 - **Which Windows account** the second person uses. It must be a local account, not the current one, with a non-empty password.
 - Do they play games with a kernel anti-cheat? Not tested here, the risk is theirs.
 
-If the wrong keyboard is taken: closing the seat, restarting the `Seat` service or rebooting gives every device back.
+If the wrong keyboard is taken, close the seat and choose **Release devices**. A paused keyboard stays inactive until released or used by the seat again.
 
-**The short way.** If the person just wants it to work, they need no build: `SecondSeatSetup.exe` from github.com/cziberpv/second-seat/releases
-asks the same questions in a window and finds the mouse and the keyboard by itself. Then go to step 7. Steps 1 to 6 are for building it yourself.
+**This fork.** Build the `desktop` branch for its English settings window, WinUSB input handling and combined media workers. The original project's prebuilt releases use a different code path.
 
 ## 1. Tools
 
@@ -86,6 +85,8 @@ The person can run `SecondSeatSetup.exe` and choose everything in its window. To
 | `size`, `scale` | The seat's resolution and desktop scale in percent | The recommended values in Settings > Display with that monitor selected, or ask |
 | `devices` | `vid:pid` of the seat's keyboard and mouse, USB only. Each must match exactly one connected device, so two identical mice will not do | `Get-PnpDevice -Class Mouse,Keyboard -PresentOnly`, `VID_` and `PID_` in `InstanceId` |
 | `sound` | A unique part of the output's name. Empty: the default output of the PC | `Get-PnpDevice -Class AudioEndpoint -PresentOnly`. If two outputs have the same name, rename one in Settings > Sound |
+| `refreshRates` | Optional per-display refresh rate in Hz. Omit a monitor to follow Windows | Settings > Refresh rate |
+| `pauseDevices` | USB IDs to keep inactive after closing | Settings > Pause on close |
 | `tune` | Leave `gfx=1 ack=1`. Other values crashed things, see FINDINGS | |
 | `hold`, `games` | Optional: while one of `games` runs in the seat, the file `hold` exists. For pausing background GPU jobs | |
 
@@ -108,19 +109,20 @@ function Send-Seat([string]$Command) {
     $pipe = New-Object IO.Pipes.NamedPipeClientStream '.', 'seat', 'InOut'; $pipe.Connect(3000)
     $in = New-Object IO.StreamReader $pipe; $out = New-Object IO.StreamWriter $pipe; $out.AutoFlush = $true
     $in.ReadLine()
-    if ($Command) { $out.WriteLine($Command); do { $line = $in.ReadLine(); $line } until ($line -match '^(Open|Closed|Failed)\|') }
+    if ($Command) { $out.WriteLine($Command); do { $line = $in.ReadLine(); $line } until ($line -match '^(Open|Closed|Parked|Failed)\|') }
     $pipe.Dispose()
 }
 Send-Seat          # current state: Closed|
 Send-Seat open     # ends with Open| after about 10 seconds. Only when closed
 Send-Seat close    # signs the second person out, warn them
+Send-Seat release  # return paused devices to Windows
 ```
 
 It works when `C:\ProgramData\Seat\service.log` says `open in session N on <monitor>`, `log\show.log` keeps counting `shown` while something
 moves in the seat, and the person confirms the rest: their mouse and keyboard act only on the second monitor, sound comes out of the
 second headphones. Only a human can check that. Ask.
 
-After `Send-Seat close` the log must say `restored` and `closed`, and the keyboard and mouse must work in the first session again.
+After `Send-Seat close`, check the log for `restored` and `closed`. Paused devices stay inactive in the Parked state until the next open or `Send-Seat release`.
 
 ## 8. When it does not open
 
@@ -141,7 +143,7 @@ Read `service.log` first, then `log\link.log` and `log\freerdp.log`.
 
 Uninstall: Settings > Apps, or `SecondSeatSetup.exe /remove /quiet`. It leaves the account in *Remote Desktop Users* and leaves the account itself.
 
-Stuck, or fixed something others will hit too? Open an issue or a pull request at github.com/cziberpv/second-seat with the Windows build, the end of
+Stuck, or fixed something others will hit too? Report fork-specific problems to the maintainer of github.com/minamidotoplayer/second-seat with the Windows build, the end of
 `service.log` and what you changed. Remove account names from the logs first, and ask the person before posting.
 
 ## Working on the code
@@ -151,11 +153,11 @@ Stuck, or fixed something others will hit too? Open an issue or a pull request a
 | `SeatService.cs` | The service: the whole open and close sequence, restore after a crash, watching the parts |
 | `SeatLink.cs`, `seatlink.cpp` | A process in the first session that connects to the child session through FreeRDP |
 | `SeatInput.cs`, `UsbDevice.cs` | Mouse and keyboard: switching to WinUSB and back, HID reports to RDP input |
-| `seatview.cpp` | `send` and `show`: the picture. `apart` and `back`: the monitor layout |
-| `seatsound.cpp` | `hear` and `speak`: the sound |
+| `seatview.cpp`, `SeatWindows.h` | `send` and `show`: the picture. `apart` and `back`: the monitor layout |
+| `seatsound.cpp` | Audio capture and playback threads in the two media workers |
 | `Session.cs` | Starting processes in other sessions, child session calls |
 | `SeatDoor.cs`, `SeatTray.cs`, `SeatPause.cs` | The pipe between the service and the tray, the tray icon, the `hold` file |
-| `SeatSetup.cs` | The setup: the window, `/quiet`, `/remove` |
+| `SeatSetup.cs`, `SeatDesign.cs` | The setup: the window, `/quiet`, `/remove` |
 | `seateye.cpp` | Test helper: records what arrives inside the seat |
 | `tests\input.cmd` | Checks how HID reports become keys and buttons. Needs neither the service nor a keyboard |
 
