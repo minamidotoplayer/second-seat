@@ -115,8 +115,12 @@ void watchFront() {
     }).detach();
 }
 
-void send(ULONGLONG end) {
-    watchFront(); AnySeat owner; auto ready = signal(Ready, owner), renewed = signal(Renewed, owner); Meter meter{"sent"}; constexpr ULONGLONG Pace = 8;
+// ticks() has 0.1 ms resolution. Use the physical mode for pointer-only frames.
+static UINT cursorWait(UINT32 elapsed, UINT32 interval) { return elapsed >= interval ? 0u : (interval - elapsed + 9) / 10; }
+
+void send(ULONGLONG end, int hz) {
+    const UINT32 interval = 10000u / (hz >= 24 && hz <= 1000 ? hz : 200);
+    watchFront(); AnySeat owner; auto ready = signal(Ready, owner), renewed = signal(Renewed, owner); Meter meter{"sent"};
     while (GetTickCount64() < end) try {
         Desktop desk; HRESULT hr;
         while (FAILED(hr = duplicate(desk)) && GetTickCount64() < end) Sleep(100);
@@ -132,22 +136,22 @@ void send(ULONGLONG end) {
         winrt::handle name; winrt::check_hresult(shared.as<IDXGIResource1>()->CreateSharedHandle(&owner.sa, Access, Frame, name.put()));
         SetEvent(renewed.get()); note("sharing %ux%u format %d", td.Width, td.Height, od.ModeDesc.Format);
 
-        bool stale = false; ULONGLONG published = 0;
+        bool stale = false; UINT32 published = ticks() - interval;
         auto publish = [&] {
-            published = GetTickCount64(); stale = false;
+            published = ticks(); stale = false;
             if (key->AcquireSync(0, 8) != S_OK) { meter.skipped++; return; }
             ctx->CopyResource(shared.get(), clean.get()); pointer.draw(target.get(), (float)td.Width, (float)td.Height); key->ReleaseSync(0); ctx->Flush(); SetEvent(ready.get()); meter.moved++;
         };
         while (GetTickCount64() < end) {
             meter.tick(); DXGI_OUTDUPL_FRAME_INFO info{}; com_ptr<IDXGIResource> frame;
-            hr = desk.dup->AcquireNextFrame(stale ? (UINT)Pace : 200, &info, frame.put());
+            hr = desk.dup->AcquireNextFrame(stale ? cursorWait(ticks() - published, interval) : 200, &info, frame.put());
             if (hr == DXGI_ERROR_WAIT_TIMEOUT) { if (stale) publish(); continue; }
             winrt::check_hresult(hr);
             pointer.follow(desk.dup.get(), info); bool drawn = info.LastPresentTime.QuadPart != 0;
             if (drawn) ctx->CopyResource(clean.get(), frame.as<ID3D11Texture2D>().get());
             desk.dup->ReleaseFrame();
             stale |= info.LastMouseUpdateTime.QuadPart != 0;
-            if (drawn || stale && GetTickCount64() - published >= Pace) publish();
+            if (drawn || (stale && ticks() - published >= interval)) publish();
         }
     } catch (winrt::hresult_error const& e) { note("desktop lost %08lx, starting over", (long)e.code()); Sleep(200); }
 }
@@ -181,7 +185,37 @@ bool shows(const DISPLAYCONFIG_PATH_INFO& p, const std::wstring& wanted) {
     return screenOf(p) == wanted || StrStrIW(model.c_str(), wanted.c_str());
 }
 
-enum { Apart = 0, NotFound = 3, Refused = 4 };
+enum { Apart = 0, NotFound = 3, Refused = 4, Unavailable = 5, RateBase = 65536 };
+
+std::wstring screenFor(const std::wstring& wanted);
+
+// Never persist a refresh change. The normal "back" path restores the saved Windows layout.
+int displayRate(const std::wstring& wanted, int requested, bool testOnly) {
+    auto screen = screenFor(wanted);
+    if (screen.empty()) return NotFound;
+    DEVMODEW current{}; current.dmSize = sizeof(current);
+    if (!EnumDisplaySettingsW(screen.c_str(), ENUM_CURRENT_SETTINGS, &current)) return Refused;
+    if (requested && requested != (int)current.dmDisplayFrequency) {
+        DEVMODEW mode{}; mode.dmSize = sizeof(mode);
+        bool found = false;
+        for (DWORD i = 0; EnumDisplaySettingsW(screen.c_str(), i, &mode); ++i) {
+            if (mode.dmPelsWidth != current.dmPelsWidth || mode.dmPelsHeight != current.dmPelsHeight ||
+                mode.dmBitsPerPel != current.dmBitsPerPel || (mode.dmDisplayFlags & DM_INTERLACED) ||
+                (int)mode.dmDisplayFrequency != requested) continue;
+            found = true; break;
+        }
+        if (!found) return Unavailable;
+        current.dmFields = DM_DISPLAYFREQUENCY;
+        current.dmDisplayFrequency = requested;
+        if (ChangeDisplaySettingsExW(screen.c_str(), &current, nullptr, CDS_TEST, nullptr) != DISP_CHANGE_SUCCESSFUL) return Unavailable;
+        if (!testOnly) {
+            if (ChangeDisplaySettingsExW(screen.c_str(), &current, nullptr, CDS_FULLSCREEN, nullptr) != DISP_CHANGE_SUCCESSFUL) return Unavailable;
+            if (!EnumDisplaySettingsW(screen.c_str(), ENUM_CURRENT_SETTINGS, &current) || (int)current.dmDisplayFrequency != requested) return Unavailable;
+        }
+    }
+    note("%ls %lux%lu %lu Hz", screen.c_str(), current.dmPelsWidth, current.dmPelsHeight, current.dmDisplayFrequency);
+    return RateBase + (int)current.dmDisplayFrequency;
+}
 
 // Gives the monitor a screen of its own that the owner's mouse cannot reach, even if it was a duplicate or switched off. The layout is not saved: putBack or a reboot brings the old one back.
 int setApart(const std::wstring& wanted) {
@@ -196,6 +230,15 @@ int setApart(const std::wstring& wanted) {
         auto best = ask<DISPLAYCONFIG_TARGET_PREFERRED_MODE>(DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE, free->targetInfo.adapterId, free->targetInfo.id);
         DISPLAYCONFIG_MODE_INFO mode{}; mode.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE; mode.id = free->sourceInfo.id; mode.adapterId = free->sourceInfo.adapterId; mode.sourceMode = {best.width, best.height, DISPLAYCONFIG_PIXELFORMAT_32BPP, {}};
         own.assign(1, *free); own[0].flags = DISPLAYCONFIG_PATH_ACTIVE; own[0].sourceInfo.modeInfoIdx = (UINT32)now.modes.size(); own[0].targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID; now.modes.push_back(mode);
+    }
+
+    // When the seat takes the primary screen, Windows still needs a source at (0,0).
+    auto atOrigin = [&](const auto& p) { auto pos = now.modes[p.sourceInfo.modeInfoIdx].sourceMode.position; return pos.x == 0 && pos.y == 0; };
+    if (std::none_of(others.begin(), others.end(), atOrigin)) {
+        const auto origin = now.modes[others.front().sourceInfo.modeInfoIdx].sourceMode.position;
+        for (auto& m : now.modes) if (m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
+            m.sourceMode.position.x -= origin.x; m.sourceMode.position.y -= origin.y;
+        }
     }
 
     POINTL corner{LONG_MIN, 0};
@@ -292,8 +335,12 @@ int wmain(int argc, wchar_t** argv) {
     ULONGLONG end = GetTickCount64() + _wtoi(argv[3]) * 1000ull;
     std::wstring what = argv[1]; auto where = argc > 4 ? argv[4] : L"";
     try {
-        if (what == L"send") send(end); else if (what == L"show") show(end, where); else if (what == L"hear") hear(end, where); else if (what == L"speak") speak(end, where);
-        else if (what == L"apart") return setApart(where); else if (what == L"back") putBack(); else return 2;
+        if (what == L"send") send(end, _wtoi(where)); else if (what == L"show") show(end, where); else if (what == L"hear") hear(end, where); else if (what == L"speak") speak(end, where);
+        else if (what == L"apart") {
+            int result = setApart(where);
+            if (result != Apart || argc < 6) return result;
+            return displayRate(where, _wtoi(argv[5]), false);
+        } else if (what == L"back") putBack(); else return 2;
     }
     catch (winrt::hresult_error const& e) { note("error %08lx %ls", (long)e.code(), e.message().c_str()); return 1; }
     note("finished"); return 0;

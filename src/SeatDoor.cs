@@ -7,7 +7,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Threading;
 
-enum Phase { Closed, Opening, Open, Closing, Failed }
+enum Phase { Closed, Opening, Open, Closing, Failed, Parked }
 
 class Board
 {

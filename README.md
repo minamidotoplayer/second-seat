@@ -51,16 +51,23 @@ flowchart LR
 | Sound | WASAPI loopback inside, a named pipe, WASAPI outside | About 40 ms instead of about 300 ms through RDP |
 
 A small Windows service opens and closes the seat, restarts whatever falls over and puts everything back.
-A tray icon has one button: open or close.
+The tray menu lets you open or close the seat, edit settings and return paused devices to Windows.
+
+### Monitor and input settings in this local build
+
+- Choose **Settings…** from the tray when the seat is closed. **Refresh rate** lists progressive modes for the selected screen's current resolution. **Auto** follows Windows. The profile remembers a separate choice for each monitor in `refreshRates`, keyed by monitor ID. The service checks the physical mode before signing in. Windows uses a whole number of milliseconds for the child desktop, so its rendering rate can differ from the physical refresh rate.
+- Under **Pause on close**, select the mouse or keyboard to leave inactive after a normal close. The profile stores their USB IDs in `pauseDevices`. Each shared receiver is a single device. The selected devices stay bound to WinUSB without an input reader. They are still powered.
+- **Open seat** reuses the devices. **Release devices** releases them to the main desktop without opening a session. Stopping or restarting the service also attempts to return them. If a device was unplugged, reconnect it before retrying.
+- Run `tests\settings.cmd` to check profile handling and device return without switching hardware.
 
 ## What it changes in Windows
 
 | While the seat is open, restored on close (or at the next service start after a crash) | Stays until you uninstall |
 |---|---|
-| Two registry values: `DWMFRAMEINTERVAL` = 15, `PromptOnSecureDesktop` = 0 (UAC prompts are not dimmed, otherwise they would black out both seats) | The `Seat` service and the tray icon in autostart |
+| `DWMFRAMEINTERVAL` follows the chosen refresh rate. `PromptOnSecureDesktop` is set to 0 so UAC prompts do not black out both seats. | The `Seat` service and the tray icon in autostart |
 | Child sessions are enabled | Crash dumps for `svchost.exe`, kept in `ProgramData\Seat\crash` |
 | The seat's monitor is moved to touch yours only at a corner, so your mouse cannot wander there | The other user in *Remote Desktop Users*; uninstalling does **not** remove this one |
-| The seat's keyboard and mouse use the WinUSB driver | |
+| The seat's keyboard and mouse use WinUSB. Paused devices stay assigned until released or reused. | |
 
 ## What it does in practice
 
@@ -87,10 +94,10 @@ One PC (Ryzen 7 3700X, RTX 3080 Ti limited to 250 W, Windows 11 Pro 26300), meas
 
 ## Trying it
 
-1. Download `SecondSeatSetup.exe` from [Releases](https://github.com/cziberpv/second-seat/releases) and run it.
-2. Choose the monitor and the sound output of the second person. Press *Find* and move their mouse, then press a key on their keyboard.
+1. For the settings described above, run the locally built `SecondSeatSetup.exe`. The [upstream releases](https://github.com/cziberpv/second-seat/releases) may have different controls.
+2. Choose the monitor and the sound output of the second person. Press *Find* and move their mouse, then repeat for their keyboard.
 3. Choose their Windows account, or type a name and a password for a new one.
-4. Press *Install*, then *Open* in the tray icon.
+4. Press *Install*, then *Open seat* in the tray menu.
 
 ![The setup window: monitor, sound, mouse, keyboard and Windows account of the second person](media/setup.png)
 

@@ -112,6 +112,13 @@ static class UsbDevice
 
     static bool Wait(Func<bool> ready, int seconds) { for (int i = 0; i < seconds * 10; i++) { if (ready()) return true; Thread.Sleep(100); } return false; }
 
+    public static bool Claimed(string id)
+    {
+        bool claimed = false;
+        With(id, (set, node, name) => claimed = Service(name).Equals("WINUSB", StringComparison.OrdinalIgnoreCase));
+        return claimed && Path(id) != null;
+    }
+
     public static void Take(string id)
     {
         string instance = null;
