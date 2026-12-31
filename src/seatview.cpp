@@ -102,26 +102,12 @@ public:
 
 winrt::handle signal(const wchar_t* name, AnySeat& owner) { winrt::handle h{CreateEventW(&owner.sa, FALSE, FALSE, name)}; winrt::check_bool((bool)h); return h; }
 
-// Logs which window came to the front: there is no other way to learn what covered the game for a second.
-void watchFront() {
-    std::thread([] {
-        auto tell = [](HWINEVENTHOOK, DWORD what, HWND w, LONG object, LONG, DWORD, DWORD) {
-            if (!w || object != OBJID_WINDOW) return;
-            wchar_t kind[80] = L"", path[MAX_PATH] = L"?"; DWORD pid = 0, n = MAX_PATH; GetClassNameW(w, kind, 80); GetWindowThreadProcessId(w, &pid);
-            winrt::handle p{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)}; if (p) QueryFullProcessImageNameW(p.get(), 0, path, &n);
-            note("%s %ls [%ls]", what == EVENT_SYSTEM_FOREGROUND ? "front" : what == EVENT_SYSTEM_MINIMIZESTART ? "minimized" : "restored", PathFindFileNameW(path), kind);
-        };
-        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, tell, 0, 0, WINEVENT_OUTOFCONTEXT); SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr, tell, 0, 0, WINEVENT_OUTOFCONTEXT);
-        for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;) DispatchMessageW(&m);
-    }).detach();
-}
-
 // ticks() has 0.1 ms resolution. Use the physical mode for pointer-only frames.
 static UINT cursorWait(UINT32 elapsed, UINT32 interval) { return elapsed >= interval ? 0u : (interval - elapsed + 9) / 10; }
 
 void send(ULONGLONG end, int hz) {
     const UINT32 interval = 10000u / (hz >= 24 && hz <= 1000 ? hz : 200);
-    watchFront(); AnySeat owner; auto ready = signal(Ready, owner), renewed = signal(Renewed, owner); Meter meter{"sent"};
+    AnySeat owner; auto ready = signal(Ready, owner), renewed = signal(Renewed, owner); Meter meter{"sent"};
     while (GetTickCount64() < end) try {
         Desktop desk; HRESULT hr;
         while (FAILED(hr = duplicate(desk)) && GetTickCount64() < end) Sleep(100);
@@ -277,9 +263,15 @@ struct Herd {
 // Topmost windows across the whole desktop (the Snipping Tool's dimming) must not cover the neighbour's game.
 class Uncovered {
     static inline HWND seat;
-    HWINEVENTHOOK shown = watch(EVENT_OBJECT_SHOW), front = watch(EVENT_SYSTEM_FOREGROUND), order = watch(EVENT_OBJECT_REORDER);
+    static inline ULONGLONG pending, sweep;
+    HWINEVENTHOOK shown = watch(EVENT_OBJECT_SHOW), front = watch(EVENT_SYSTEM_FOREGROUND), order = watch(EVENT_OBJECT_REORDER),
+        restored = watch(EVENT_SYSTEM_MINIMIZEEND), moved = watch(EVENT_SYSTEM_MOVESIZEEND);
     static HWINEVENTHOOK watch(DWORD event) { return SetWinEventHook(event, event, nullptr, changed, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS); }
-    static void CALLBACK changed(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) { if (HWND over = cover()) { wchar_t name[64] = L""; GetClassNameW(over, name, 64); note("covered by %ls", name); raise(); } }
+    static void CALLBACK changed(HWINEVENTHOOK, DWORD event, HWND w, LONG object, LONG, DWORD, DWORD) {
+        if (event != EVENT_OBJECT_REORDER && w && object == OBJID_WINDOW && !pending)
+            pending = GetTickCount64() + 180; // let a launching application settle before moving it
+        if (event != EVENT_SYSTEM_MINIMIZEEND && event != EVENT_SYSTEM_MOVESIZEEND && cover()) raise();
+    }
     static HWND cover() {
         RECT mine, theirs, both; GetWindowRect(seat, &mine);
         for (HWND w = GetWindow(seat, GW_HWNDPREV); w; w = GetWindow(w, GW_HWNDPREV)) {
@@ -291,7 +283,18 @@ class Uncovered {
     static void raise() { SetWindowPos(seat, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
 public:
     explicit Uncovered(HWND w) { seat = w; }
-    ~Uncovered() { for (auto h : {shown, front, order}) UnhookWinEvent(h); }
+    ~Uncovered() { for (auto h : {shown, front, order, restored, moved}) UnhookWinEvent(h); }
+    // WinEvent callbacks run on this message-pump thread. Coalesce bursts and
+    // use a slow fallback for apps that reposition themselves without a focus event.
+    void check(const RECT& screen, ULONGLONG now) {
+        if ((!pending || now < pending) && now < sweep) return;
+        pending = 0; sweep = now + 15000;
+        MONITORINFO home{sizeof(home)};
+        if (GetMonitorInfoW(MonitorFromPoint({}, MONITOR_DEFAULTTOPRIMARY), &home)) {
+            int count = SeatWindows::moveFrom(screen, home.rcMonitor);
+            if (count) note("moved %d owner windows", count);
+        }
+    }
 };
 
 void show(ULONGLONG end, const wchar_t* wanted) {
@@ -301,18 +304,6 @@ void show(ULONGLONG end, const wchar_t* wanted) {
     HWND w = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"SeatView", L"Seat view", WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, nullptr, nullptr);
     BOOL stay = TRUE; DwmSetWindowAttribute(w, DWMWA_EXCLUDED_FROM_PEEK, &stay, sizeof stay);
     ShowWindow(w, SW_SHOWNOACTIVATE); Uncovered uncovered(w);
-    // Applications can reopen at a saved position behind the picture. Keep
-    // enumeration off the presentation thread, including during reconnects.
-    std::thread([screen, end] {
-        while (GetTickCount64() < end) {
-            MONITORINFO home{sizeof(home)};
-            if (GetMonitorInfoW(MonitorFromPoint({}, MONITOR_DEFAULTTOPRIMARY), &home)) {
-                int count = SeatWindows::moveFrom(monitor(screen.c_str()), home.rcMonitor);
-                if (count) note("moved %d owner windows", count);
-            }
-            Sleep(1000);
-        }
-    }).detach();
     AnySeat owner; auto ready = signal(Ready, owner), renewed = signal(Renewed, owner); HANDLE wait[] = {renewed.get(), ready.get()}; Meter meter{"shown"}; Herd herd;
     while (GetTickCount64() < end) try {
         com_ptr<ID3D11Device> dev; com_ptr<ID3D11Texture2D> shared;
@@ -332,10 +323,12 @@ void show(ULONGLONG end, const wchar_t* wanted) {
         SetEvent(ready.get());
         while (GetTickCount64() < end) {
             DWORD what = MsgWaitForMultipleObjects(2, wait, FALSE, 50, QS_ALLINPUT); pump(); herd(r); meter.tick();
-            if (GetTickCount64() - placed > 1000) {
-                placed = GetTickCount64(); RECT now = monitor(name);
+            auto tick = GetTickCount64();
+            if (tick - placed > 1000) {
+                placed = tick; RECT now = monitor(name);
                 if (!IsRectEmpty(&now) && !EqualRect(&now, &r)) { r = now; SetWindowPos(w, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE); note("monitor moved to %ld,%ld", r.left, r.top); }
             }
+            uncovered.check(r, tick);
             if (what == WAIT_OBJECT_0) break;
             if (what != WAIT_OBJECT_0 + 1) continue;
             HRESULT got = key->AcquireSync(0, 8);
@@ -355,6 +348,14 @@ int wmain(int argc, wchar_t** argv) {
     ULONGLONG end = GetTickCount64() + _wtoi(argv[3]) * 1000ull;
     std::wstring what = argv[1]; auto where = argc > 4 ? argv[4] : L"";
     try {
+        if (argc >= 6 && !wcscmp(argv[5], L"audio") && (what == L"send" || what == L"show")) {
+            bool capture = what == L"send";
+            std::wstring output = argc > 6 ? argv[6] : L"";
+            std::thread([capture, end, output] {
+                try { if (capture) hear(end, L""); else speak(end, output.c_str()); }
+                catch (winrt::hresult_error const& e) { note("audio unavailable %08lx", (long)e.code()); }
+            }).detach();
+        }
         if (what == L"send") send(end, _wtoi(where)); else if (what == L"show") show(end, where); else if (what == L"hear") hear(end, where); else if (what == L"speak") speak(end, where);
         else if (what == L"apart") {
             int result = setApart(where);

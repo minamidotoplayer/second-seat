@@ -19,6 +19,18 @@ class SeatConfig
     public Dictionary<string, int> refreshRates = new Dictionary<string, int>();
     public string[] pauseDevices = new string[0];
     public bool OwnSound { get { return !Regex.IsMatch(tune ?? "", @"\bear=0\b"); } }
+    public bool TracksGames { get { return !string.IsNullOrEmpty(hold) && games != null && games.Length > 0; } }
+
+    // Quote each argument for CommandLineToArgvW, including trailing backslashes.
+    static string Quote(string value)
+    {
+        return "\"" + Regex.Replace(value ?? "", @"(\\*)(""|$)", m =>
+            m.Groups[1].Value + m.Groups[1].Value + (m.Groups[2].Value == "" ? "" : "\\\"")) + "\"";
+    }
+
+    public string CaptureArguments(int hz) { return hz + (OwnSound ? " audio" : ""); }
+    public string ViewArguments() { return Quote(monitor) + (OwnSound ? " audio " + Quote(sound) : ""); }
+
     public int RateFor(string id)
     {
         int hz;
@@ -130,14 +142,14 @@ class Seat
     string[] pauseOnClose; int hz;
 
     readonly Board board; readonly AutoResetEvent wake = new AutoResetEvent(false); readonly List<Kept> kept = new List<Kept>();
-    volatile string asked; volatile bool stopping; uint owner, inside; Link link; bool open; DateTime returned, knocked; int knocks;
+    string asked; volatile bool stopping; uint owner, inside; Link link; bool open; DateTime returned, knocked; int knocks;
 
     public Seat(Board board) { this.board = board; }
 
     public void Command(string what, uint session)
     {
         if (what != "open" && what != "close" && what != "release" && !Regex.IsMatch(what, @"^(test( load \d{1,4})?|see)$")) return;
-        Files.Note(what + " asked from session " + session); if (what == "open") owner = session; asked = what; wake.Set();
+        Files.Note(what + " asked from session " + session); if (what == "open") owner = session; Interlocked.Exchange(ref asked, what); wake.Set();
     }
 
     public void Stop() { stopping = true; wake.Set(); }
@@ -147,7 +159,9 @@ class Seat
         Guard(() => { foreach (var name in new[] { "SeatInput", "seatview" }) foreach (var p in Process.GetProcessesByName(name)) p.Kill(); Restore(); });
         while (!stopping)
         {
-            wake.WaitOne(500); var now = asked; asked = null;
+            wake.WaitOne(open ? 500 : Timeout.Infinite);
+            if (stopping) break;
+            var now = Interlocked.Exchange(ref asked, null);
             if (now == "see" && open) { link.Tell("see"); now = null; }
             if (now == "open" && !open) Guard(Open);
             else if (now == "close") Guard(() => { var undo = Files.Changed(); if (open || undo == null || !undo.parked) Close("", open); });
@@ -174,7 +188,7 @@ class Seat
         var end = DateTime.UtcNow.AddSeconds(seconds);
         while (!ready())
         {
-            if (stopping || asked == "close") { asked = null; throw new OperationCanceledException(); }
+            if (stopping || Interlocked.CompareExchange(ref asked, null, "close") == "close") { throw new OperationCanceledException(); }
             if (link.Problem != null) throw new Exception(link.Problem);
             if (link.Lost) throw new Exception(otherwise + ": the connection to the seat was lost");
             if (DateTime.UtcNow > end) throw new Exception(otherwise + " within " + seconds + " s");
@@ -228,13 +242,9 @@ class Seat
         }
         Step("Starting input and picture");
         if (seat.devices.Length != 0) link.Tell("devices " + string.Join(" ", seat.devices));
-        kept.Add(new Kept(inside, "seatview.exe", "send \"" + Path.Combine(Files.Log, "send.log") + "\" " + Forever + " " + hz));
-        kept.Add(new Kept(owner, "seatview.exe", "show \"" + Path.Combine(Files.Log, "show.log") + "\" " + Forever + " \"" + seat.monitor + "\""));
-        if (seat.OwnSound)
-        {
-            kept.Add(new Kept(owner, "seatview.exe", "speak \"" + Path.Combine(Files.Log, "speak.log") + "\" " + Forever + " \"" + seat.sound + "\""));
-            kept.Add(new Kept(inside, "seatview.exe", "hear \"" + Path.Combine(Files.Log, "hear.log") + "\" " + Forever));
-        }
+        // One media process per session. A video restart also reconnects its audio pipe.
+        kept.Add(new Kept(inside, "seatview.exe", "send \"" + Path.Combine(Files.Log, "send.log") + "\" " + Forever + " " + seat.CaptureArguments(hz)));
+        kept.Add(new Kept(owner, "seatview.exe", "show \"" + Path.Combine(Files.Log, "show.log") + "\" " + Forever + " " + seat.ViewArguments()));
         pauseOnClose = seat.pauseDevices;
         open = true; Files.Note("open in session " + inside + " on " + seat.monitor); board.Show(Phase.Open, hz + " Hz · " + DateTime.Now.ToString("HH:mm"));
     }

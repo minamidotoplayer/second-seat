@@ -13,6 +13,13 @@ class SettingsTests
         var text = "{\"monitor\":\"M1\",\"devices\":[\"0001:0001\",\"0002:0002\"],\"refreshRates\":{\"M1\":200,\"M2\":144},\"pauseDevices\":[\"0001:0001\"]}";
         var seat = json.Deserialize<SeatConfig>(text);
         var saved = json.Serialize(seat);
+        Check(seat.CaptureArguments(200).EndsWith("200 audio") && seat.ViewArguments().EndsWith("audio \"\""), "audio shares the two video workers");
+        seat.tune = "ear=0";
+        Check(!seat.CaptureArguments(200).Contains("audio") && !seat.ViewArguments().Contains("audio"), "legacy sound skips both audio threads");
+        seat.tune = "";
+        seat.sound = "Test \"display\" Audio";
+        Check(seat.ViewArguments().EndsWith("audio \"Test \\\"display\\\" Audio\""), "quoted output names");
+        Check(!seat.TracksGames, "no periodic game scan in the default profile");
         Check(saved.Contains("\"refreshRates\"") && saved.Contains("\"M2\":144"), "monitor preferences survive a settings round trip");
         Check(saved.Contains("\"pauseDevices\":[\"0001:0001\"]"), "only the selected USB device stays off");
         Check(Enum.GetNames(typeof(Phase)).Contains("Parked"), "tray distinguishes closed seat with inactive devices");

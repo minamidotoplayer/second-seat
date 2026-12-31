@@ -65,18 +65,19 @@ void hear(ULONGLONG end, const wchar_t* from) {
         Line line; if (!pipe || !tune(line, from, AUDCLNT_STREAMFLAGS_LOOPBACK, 0)) { Sleep(200); continue; }
         auto ear = winrt::capture<IAudioCaptureClient>(line.client, &IAudioClient::GetService); Knob knob(line.device.get()); winrt::check_hresult(line.client->Start()); note("hearing %ls", line.id.c_str());
 
-        std::vector<float> loud; bool sounding = false; ULONGLONG last = 0, looked = GetTickCount64(); float gain = knob.turn(), peak = 0; UINT32 packets = 0, longest = 0, frames = 0;
+        std::vector<float> loud; bool sounding = false; ULONGLONG last = 0, looked = GetTickCount64(); float gain = knob.turn(); UINT32 packets = 0, longest = 0, frames = 0;
         for (bool heard = true; heard && GetTickCount64() < end;) {
             WaitForSingleObject(line.beat.get(), 10); UINT32 n; BYTE* data; DWORD flags;
             while (winrt::check_hresult(ear->GetNextPacketSize(&n)), n) {
                 winrt::check_hresult(ear->GetBuffer(&data, &n, &flags, nullptr, nullptr)); ULONGLONG t = GetTickCount64(); if (sounding) longest = std::max(longest, (UINT32)(t - last)); last = t;
-                loud.assign((float*)data, (float*)data + n * Ways); if (flags & AUDCLNT_BUFFERFLAGS_SILENT) std::fill(loud.begin(), loud.end(), 0.0f);
-                winrt::check_hresult(ear->ReleaseBuffer(n)); for (auto& s : loud) { s *= gain; peak = std::max(peak, std::abs(s)); }
+                if (flags & AUDCLNT_BUFFERFLAGS_SILENT) loud.assign(n * Ways, 0.0f);
+                else loud.assign((float*)data, (float*)data + n * Ways);
+                winrt::check_hresult(ear->ReleaseBuffer(n)); if (gain != 1.0f) for (auto& s : loud) s *= gain;
                 heard = tell(pipe.get(), loud.data(), n); sounding = true; packets++; frames += n;
             }
             ULONGLONG t = GetTickCount64(); if (sounding && t - last > Quiet) { sounding = false; heard = tell(pipe.get(), nullptr, 0); }
             if (t - looked < 1000) continue;
-            gain = knob.turn(); static int turn; if (++turn % 10 == 0 && packets) { note("heard %u ms in %u pieces, longest wait %u ms, peak %.3f, volume %.2f", frames / Ms, packets, longest, peak, gain); packets = longest = frames = 0; peak = 0; }
+            gain = knob.turn(); static int turn; if (++turn % 10 == 0 && packets) { note("heard %u ms in %u pieces, longest wait %u ms, volume %.2f", frames / Ms, packets, longest, gain); packets = longest = frames = 0; }
             looked = t; auto usual = output(from); if (usual && idOf(usual.get()) != line.id) break;
         }
         note("stopped hearing");
@@ -117,7 +118,9 @@ public:
 
 static void listen(Queue& queue, ULONGLONG end) {
     Urgent urgent; SECURITY_ATTRIBUTES sa{sizeof(sa)}; winrt::check_bool(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;OW)(A;;GRGW;;;IU)", SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr));
-    winrt::file_handle pipe{CreateNamedPipeW(Pipe, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 1 << 16, 0, &sa)}; if (!pipe) { note("no pipe: %lu", GetLastError()); ExitProcess(1); }
+    winrt::file_handle pipe{CreateNamedPipeW(Pipe, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 1 << 16, 0, &sa)}; DWORD error = pipe ? ERROR_SUCCESS : GetLastError();
+    LocalFree(sa.lpSecurityDescriptor);
+    if (!pipe) winrt::throw_hresult(HRESULT_FROM_WIN32(error));
     std::vector<float> piece; auto read = [&](void* to, DWORD size) { for (DWORD n; size; size -= n, to = (BYTE*)to + n) if (!ReadFile(pipe.get(), to, size, &n, nullptr) || !n) return false; return true; };
     while (GetTickCount64() < end) {
         if (!ConnectNamedPipe(pipe.get(), nullptr) && GetLastError() != ERROR_PIPE_CONNECTED) { Sleep(100); continue; }
@@ -128,7 +131,12 @@ static void listen(Queue& queue, ULONGLONG end) {
 }
 
 void speak(ULONGLONG end, const wchar_t* to) {
-    Urgent urgent; static Queue queue; std::thread([=] { listen(queue, end); }).detach(); bool complained = false;
+    Urgent urgent; static Queue queue;
+    std::thread([end] {
+        while (GetTickCount64() < end) try { listen(queue, end); }
+        catch (winrt::hresult_error const& e) { note("audio pipe unavailable %08lx", (long)e.code()); Sleep(2000); }
+    }).detach();
+    bool complained = false;
     while (GetTickCount64() < end) try {
         Line line; if (!tune(line, to, 0, 0)) { if (!complained) note("no output like %ls", to); complained = true; Sleep(500); continue; }
         complained = false; auto voice = winrt::capture<IAudioRenderClient>(line.client, &IAudioClient::GetService); REFERENCE_TIME period = 0, delay = 0; line.client->GetDevicePeriod(&period, nullptr); line.client->GetStreamLatency(&delay);

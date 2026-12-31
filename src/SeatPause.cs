@@ -8,16 +8,48 @@ using System.Threading;
 class SeatPause
 {
     const string Why = "Seat: a game is running in the second seat"; static readonly TimeSpan Patience = TimeSpan.FromMinutes(3);
-    readonly Func<Phase?> phase; readonly Timer timer; DateTime played;
+    readonly Timer timer; readonly object sync = new object();
+    SeatConfig profile; Phase? phase; DateTime played;
 
-    public SeatPause(Func<Phase?> phase) { this.phase = phase; timer = new Timer(_ => { try { Look(); } catch (IOException) { } catch (UnauthorizedAccessException) { } finally { timer.Change(5000, Timeout.Infinite); } }); timer.Change(1000, Timeout.Infinite); }
+    public SeatPause() { timer = new Timer(_ => Tick()); }
 
-    void Look()
+    // Called on service state changes. The default profile needs no recurring
+    // timer, process enumeration or disk reads while the seat is idle.
+    public void Observe(Phase? now)
     {
-        var now = phase(); if (now == null || now == Phase.Opening) return;
-        var seat = Files.Config(); if (string.IsNullOrEmpty(seat.hold) || seat.games == null || !Directory.Exists(Path.GetDirectoryName(seat.hold))) return;
-        if (now == Phase.Open && Playing(seat.games)) { played = DateTime.UtcNow; if (!File.Exists(seat.hold)) using (var f = new StreamWriter(File.Open(seat.hold, FileMode.CreateNew))) f.Write(Why); }
-        else if ((now != Phase.Open || DateTime.UtcNow - played > Patience) && File.Exists(seat.hold) && File.ReadAllText(seat.hold) == Why) File.Delete(seat.hold);
+        lock (sync)
+        {
+            phase = now;
+            profile = null;
+            timer.Change(now.HasValue && now != Phase.Opening ? 0 : Timeout.Infinite, Timeout.Infinite);
+        }
+    }
+
+    void Tick()
+    {
+        lock (sync)
+        {
+            if (phase == null || phase == Phase.Opening) return;
+            try
+            {
+                if (profile == null) profile = Files.Config();
+                if (profile.TracksGames) Look(profile);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            finally
+            {
+                if (phase == Phase.Open && (profile == null || profile.TracksGames))
+                    timer.Change(5000, Timeout.Infinite);
+            }
+        }
+    }
+
+    void Look(SeatConfig seat)
+    {
+        if (!Directory.Exists(Path.GetDirectoryName(seat.hold))) return;
+        if (phase == Phase.Open && Playing(seat.games)) { played = DateTime.UtcNow; if (!File.Exists(seat.hold)) using (var f = new StreamWriter(File.Open(seat.hold, FileMode.CreateNew))) f.Write(Why); }
+        else if ((phase != Phase.Open || DateTime.UtcNow - played > Patience) && File.Exists(seat.hold) && File.ReadAllText(seat.hold) == Why) File.Delete(seat.hold);
     }
 
     static bool Playing(string[] games)

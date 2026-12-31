@@ -71,6 +71,20 @@ static class InputTests
         if (!mouse.Decode(new byte[] { 5, 12, 0xfe }, pressed, axes) ||
             !pressed.SetEquals(new uint[] { 0x90001, 0x90003 }) || axes[0x10030] != 12 || axes[0x10031] != -2)
             throw new Exception("Mouse buttons or axes decoded incorrectly.");
+        var shared = new Layout(new byte[] {
+            5, 9, 0x85, 1, 0x19, 1, 0x29, 3, 0x75, 1, 0x95, 3, 0x81, 2,
+            5, 7, 0x85, 2, 0x19, 4, 0x29, 6, 0x75, 1, 0x95, 3, 0x81, 2
+        });
+        pressed.Clear();
+        Check(shared, pressed, new byte[] { 1, 1 }, 0x90001);
+        Check(shared, pressed, new byte[] { 2, 4 }, 0x90001, 0x70006);
+        Check(shared, pressed, new byte[] { 1, 0 }, 0x70006);
+        if (shared.Decode(new byte[] { 3, 1 }, pressed, axes) || !pressed.SetEquals(new uint[] { 0x70006 }))
+            throw new Exception("Unknown report changed the pressed keys.");
+        // Reusing the USB buffer must not read stale bytes past the returned length.
+        axes.Clear();
+        if (!mouse.Decode(new byte[] { 0, 3, 99 }, pressed, axes, 2) || axes[0x10031] != 0)
+            throw new Exception("Short read left stale Y data.");
     }
 
     static int Main()

@@ -17,7 +17,7 @@ class SeatTray : ApplicationContext
     readonly ToolStripMenuItem state = new ToolStripMenuItem { Enabled = false }, act = new ToolStripMenuItem();
     readonly ToolStripMenuItem release = new ToolStripMenuItem("Release devices"), settings = new ToolStripMenuItem("Settings…");
     readonly System.Windows.Forms.Timer blink = new System.Windows.Forms.Timer { Interval = 450 };
-    Phase phase = Phase.Closed; bool lit = true, known; volatile StreamWriter service; readonly SeatPause pause;
+    Phase phase = Phase.Closed; bool lit = true, known; volatile StreamWriter service; readonly SeatPause pause = new SeatPause();
 
     SeatTray()
     {
@@ -32,7 +32,7 @@ class SeatTray : ApplicationContext
             catch (System.ComponentModel.Win32Exception ex) { if (ex.NativeErrorCode != 1223) icon.ShowBalloonTip(5000, "Second Seat", ex.Message, ToolTipIcon.Error); }
         };
         blink.Tick += (s, e) => { lit = !lit; Draw(); };
-        Show(Phase.Failed, "The service is not responding"); new Thread(Listen) { IsBackground = true }.Start(); pause = new SeatPause(() => known ? phase : (Phase?)null);
+        Show(Phase.Failed, "The service is not responding"); new Thread(Listen) { IsBackground = true }.Start();
     }
 
     void Ask(string what) { try { var to = service; if (to != null) to.WriteLine(what); } catch (IOException) { } }
@@ -57,6 +57,7 @@ class SeatTray : ApplicationContext
     void Show(Phase now, string text)
     {
         var fell = now == Phase.Failed && phase != Phase.Failed && known; phase = now;
+        pause.Observe(service == null ? (Phase?)null : now);
         var name = now == Phase.Open ? "Open" : now == Phase.Opening ? "Opening" : now == Phase.Closing ? "Closing" : now == Phase.Failed ? "Error" : now == Phase.Parked ? "Devices paused" : "Closed";
         state.Text = "Second Seat · " + name + (text == "" ? "" : " · " + text); icon.Text = state.Text.Length < 64 ? state.Text : state.Text.Substring(0, 62) + "…";
         act.Text = now == Phase.Open ? "Close seat" : now == Phase.Opening ? "Cancel" : now == Phase.Failed ? "Try again" : "Open seat"; act.Enabled = now != Phase.Closing;

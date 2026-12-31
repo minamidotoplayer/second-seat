@@ -6,6 +6,14 @@ using System.Runtime.InteropServices;
 using System.Threading;
 
 class Field { public int Id, Bit, Size, Count, Min; public uint Page; public bool Array; public List<uint> Usages = new List<uint>(); public uint First, Last;
+    public readonly Predicate<uint> Matches;
+    public Field() { Matches = Contains; }
+    bool Contains(uint u)
+    {
+        if (Array) return u >> 16 == Page;
+        for (int i = 0; i < Count; ++i) if (Usage(i) == u) return true;
+        return false;
+    }
     public uint Usage(int i) { return Usages.Count > 0 ? Usages[Math.Min(i, Usages.Count - 1)] : First + (uint)i; } }
 
 class Layout
@@ -69,23 +77,36 @@ class Layout
         }
     }
 
-    static int Read(byte[] r, int bit, int size, bool signed)
+    static int Read(byte[] r, int length, int bit, int size, bool signed)
     {
-        long v = 0; for (int i = 0; i < size; i++) { int b = bit + i; if (b >> 3 < r.Length && (r[b >> 3] >> (b & 7) & 1) != 0) v |= 1L << i; }
+        long v = 0; for (int i = 0; i < size; i++) { int b = bit + i; if (b >> 3 < length && (r[b >> 3] >> (b & 7) & 1) != 0) v |= 1L << i; }
         if (signed && size < 32 && (v >> size - 1 & 1) != 0) v -= 1L << size;
         return (int)v;
     }
 
     public bool Decode(byte[] r, HashSet<uint> pressed, Dictionary<uint, int> axes)
     {
-        if (r.Length == 0) return false;
-        int id = HasIds ? r[0] : 0, skip = HasIds ? 8 : 0; var mine = Fields.Where(f => f.Id == id).ToList(); if (mine.Count == 0) return false;
-        foreach (var f in mine) pressed.RemoveWhere(u => f.Array ? u >> 16 == f.Page : Enumerable.Range(0, f.Count).Any(i => f.Usage(i) == u));
-        foreach (var f in mine)
+        return Decode(r, pressed, axes, r.Length);
+    }
+
+    public bool Decode(byte[] r, HashSet<uint> pressed, Dictionary<uint, int> axes, int length)
+    {
+        if (length <= 0 || length > r.Length) return false;
+        int id = HasIds ? r[0] : 0, skip = HasIds ? 8 : 0;
+        bool found = false;
+        foreach (var f in Fields)
         {
+            if (f.Id != id) continue;
+            found = true;
+            if (pressed.Count > 0) pressed.RemoveWhere(f.Matches);
+        }
+        if (!found) return false;
+        foreach (var f in Fields)
+        {
+            if (f.Id != id) continue;
             for (int i = 0; i < f.Count; i++)
             {
-                int v = Read(r, skip + f.Bit + i * f.Size, f.Size, f.Min < 0);
+                int v = Read(r, length, skip + f.Bit + i * f.Size, f.Size, f.Min < 0);
                 if (f.Array) { if (v - f.Min + f.First <= f.Last && v > 0) pressed.Add(f.First + (uint)(v - f.Min)); }
                 else if (f.Size == 1) { if (v != 0) pressed.Add(f.Usage(i)); }
                 else axes[f.Usage(i)] = v;
@@ -118,7 +139,12 @@ class Lamps
     }
 }
 
-class Pipe { public IntPtr Face; public byte Endpoint; public int Size; public Layout Layout; public HashSet<uint> Pressed = new HashSet<uint>(); }
+class Pipe
+{
+    public IntPtr Face; public byte Endpoint; public int Size; public Layout Layout;
+    public HashSet<uint> Pressed = new HashSet<uint>(), Next = new HashSet<uint>();
+    public readonly Dictionary<uint, int> Axes = new Dictionary<uint, int>();
+}
 
 class SeatInput
 {
@@ -163,16 +189,21 @@ class SeatInput
 
     static int Take(Dictionary<uint, int> axes, uint usage) { int v; axes.TryGetValue(usage, out v); return v; }
 
-    void Apply(Pipe p, byte[] report)
+    void Apply(Pipe p, byte[] report, int length)
     {
-        var now = new HashSet<uint>(p.Pressed); var axes = new Dictionary<uint, int>(); if (!p.Layout.Decode(report, now, axes)) return;
+        var now = p.Next; now.Clear();
+        foreach (var u in p.Pressed) now.Add(u);
+        var axes = p.Axes; axes.Clear();
+        if (!p.Layout.Decode(report, now, axes, length)) return;
         int x = Take(axes, X), y = Take(axes, Y), wheel = Take(axes, Wheel), pan = Take(axes, Pan);
         if (x != 0 || y != 0) Count(SeatLink.LinkMouse(Move, x, y));
-        foreach (var u in p.Pressed.Except(now).ToList()) Change(u, false);
-        foreach (var u in now.Except(p.Pressed).OrderByDescending(u => (u & 0xffff) >= 0xe0)) Change(u, true);
+        foreach (var u in p.Pressed) if (!now.Contains(u)) Change(u, false);
+        // Modifiers precede letters in the same report. Avoid a LINQ sort on every mouse packet.
+        foreach (var u in now) if ((u & 0xffff) >= 0xe0 && !p.Pressed.Contains(u)) Change(u, true);
+        foreach (var u in now) if ((u & 0xffff) < 0xe0 && !p.Pressed.Contains(u)) Change(u, true);
         if (wheel != 0) Count(SeatLink.LinkWheel(Vertical | Turn(wheel)));
         if (pan != 0) Count(SeatLink.LinkWheel(Horizontal | Turn(pan)));
-        p.Pressed = now; Presence.Seen();
+        p.Next = p.Pressed; p.Pressed = now; Presence.Seen();
     }
 
     List<Pipe> Describe(IntPtr first)
@@ -200,8 +231,7 @@ class SeatInput
         var b = new byte[p.Size]; int n;
         while (UsbDevice.WinUsb_ReadPipe(p.Face, p.Endpoint, b, b.Length, out n, IntPtr.Zero))
         {
-            var report = new byte[n]; Array.Copy(b, report, n);
-            lock (sending) { Apply(p, report); if (++seen % 500 == 1) Note("reports " + seen + " sent " + sent + " refused " + refused); }
+            lock (sending) { Apply(p, b, n); if (++seen == 1) Note("receiving input"); }
         }
         return "endpoint " + (p.Endpoint & 15) + " error " + Marshal.GetLastWin32Error();
     }

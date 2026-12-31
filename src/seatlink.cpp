@@ -41,7 +41,7 @@ typedef void(__stdcall* Lights)(int flags); static Lights lights; static int lit
 
 static BOOL ready(freerdp* i) {
     if (!gdi_init(i, PIXEL_FORMAT_BGRX32)) return FALSE;
-    auto c = i->context; freerdp_settings_set_bool(c->settings, FreeRDP_DeactivateClientDecoding, !knob("see", 0));
+    auto c = i->context;
     c->update->DesktopResize = [](rdpContext* c) -> BOOL { return gdi_resize(c->gdi, freerdp_settings_get_uint32(c->settings, FreeRDP_DesktopWidth), freerdp_settings_get_uint32(c->settings, FreeRDP_DesktopHeight)); };
     c->update->SetKeyboardIndicators = [](rdpContext*, UINT16 flags) -> BOOL { note("lights %x", flags); lit = flags; if (lights) lights(flags); return TRUE; };
     note("connected, relative mouse %d", freerdp_settings_get_bool(c->settings, FreeRDP_HasRelativeMouseEvent)); return TRUE;
@@ -63,6 +63,9 @@ API int LinkOpen(const wchar_t* log, const wchar_t* user, const wchar_t* passwor
     flag(FreeRDP_ExtSecurity, false); // a child session never sends the Early User Authorization result, and the logon hangs
     text(FreeRDP_Domain, pc); text(FreeRDP_Username, utf8(user)); text(FreeRDP_Password, utf8(password)); flag(FreeRDP_AutoLogonEnabled, true);
 
+    // Disable the unused client decoder before FreeRDP allocates its codecs.
+    // Keep graphics negotiation and frame acknowledgements for the child desktop.
+    flag(FreeRDP_DeactivateClientDecoding, !knob("see", 0));
     freerdp_set_connection_type(s, CONNECTION_TYPE_LAN); freerdp_performance_flags_make(s); flag(FreeRDP_NetworkAutoDetect, true); number(FreeRDP_ColorDepth, knob("depth", 32)); flag(FreeRDP_SupportGraphicsPipeline, knob("gfx", 1));
     if (knob("thin", 1)) { flag(FreeRDP_GfxThinClient, true); const UINT32 only_versions_8 = ~3u; number(FreeRDP_GfxCapsFilter, only_versions_8); } // otherwise TermService uses the Progressive encoder and crashes in it
     number(FreeRDP_DesktopWidth, width); number(FreeRDP_DesktopHeight, height); number(FreeRDP_DesktopScaleFactor, scale); number(FreeRDP_DeviceScaleFactor, 100);
