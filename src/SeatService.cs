@@ -42,6 +42,7 @@ class SeatConfig
 class Setting { public string path, name; public int? value; }
 class Changed
 {
+    public string monitor;
     public List<string> devices = new List<string>(); public List<Setting> settings = new List<Setting>(); public bool children, parked; public int boot; public uint session, owner;
 
     // Only keep devices already claimed by this seat. No WinUSB reader remains after the link exits.
@@ -230,7 +231,7 @@ class Seat
         Until(() => link.Inside != null, 60, "Windows did not let " + seat.user + " in");
         inside = link.Inside.Value; Until(() => Session.User(inside) != null, 20, seat.user + " did not finish signing in");
         if (Session.User(inside) != who) throw new Exception("The wrong user is in the second seat");
-        changed.session = inside; Files.Remember(changed);
+        changed.session = inside; changed.monitor = seat.monitor; Files.Remember(changed);
 
         Step("Waiting for the desktop"); Until(() => Process.GetProcessesByName("explorer").Any(p => p.SessionId == inside), 120, "The desktop did not appear. If " + seat.user + " has never signed in on this PC, do it once the normal way and sign out");
         Step("Taking the mouse and keyboard");
@@ -326,7 +327,8 @@ class Seat
         {
             Session.LogOff(was.session); for (int i = 0; i < 200 && Session.User(was.session) != null; i++) Thread.Sleep(100);
         }
-        if (was.owner != 0 && was.boot == Boot() && Session.User(was.owner) != null) Arrange("back", was.owner, "");
+        if (was.owner != 0 && was.boot == Boot() && Session.User(was.owner) != null) Arrange("back", was.owner, was.monitor ?? "");
+        was.monitor = null;
         was.session = was.owner = 0;
         var stuck = was.ReturnDevices(keep, UsbDevice.Give, Files.Note);
         foreach (var s in was.settings) Apply(s);

@@ -247,7 +247,33 @@ int setApart(const std::wstring& wanted) {
 
 std::wstring screenFor(const std::wstring& wanted) { for (auto& p : Layout(QDC_ONLY_ACTIVE_PATHS).paths) if (shows(p, wanted)) return screenOf(p); return L""; }
 
-void putBack() { note("layout back: %ld", SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_USE_DATABASE_CURRENT)); }
+void putBack(const std::wstring& wanted) {
+    LONG status = SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_USE_DATABASE_CURRENT);
+    note("layout back: %ld", status);
+    if (status || wanted.empty()) return;
+    // Windows may restore remembered window locations with the old topology.
+    // Resolve the original physical monitors again, including a primary seat.
+    Sleep(200);
+    Layout restored(QDC_ONLY_ACTIVE_PATHS);
+    RECT seat{}, home{};
+    std::wstring original;
+    for (auto& p : restored.paths) {
+        if (!shows(p, wanted)) continue;
+        if (!original.empty()) return;
+        original = screenOf(p);
+        seat = monitor(original.c_str());
+    }
+    if (IsRectEmpty(&seat)) return;
+    for (auto& p : restored.paths) {
+        if (shows(p, wanted)) continue;
+        auto screen = screenOf(p);
+        if (screen == original) return; // Windows restored a clone
+        RECT area = monitor(screen.c_str());
+        if (IsRectEmpty(&home) || PtInRect(&area, {})) home = area;
+    }
+    int moved = SeatWindows::moveFrom(seat, home);
+    if (moved) note("moved %d owner windows after layout restore", moved);
+}
 
 // The mouse cannot leave the corner by itself, so a cursor thrown there by a program is returned to where it was.
 struct Herd {
@@ -361,7 +387,7 @@ int wmain(int argc, wchar_t** argv) {
             int result = setApart(where);
             if (result != Apart || argc < 6) return result;
             return displayRate(where, _wtoi(argv[5]), false);
-        } else if (what == L"back") putBack(); else return 2;
+        } else if (what == L"back") putBack(where); else return 2;
     }
     catch (winrt::hresult_error const& e) { note("error %08lx %ls", (long)e.code(), e.message().c_str()); return 1; }
     note("finished"); return 0;

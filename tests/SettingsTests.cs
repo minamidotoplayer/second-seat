@@ -30,11 +30,12 @@ class SettingsTests
         Check(SeatConfig.Interval(200) == 5 && SeatConfig.Interval(144) == 6 && SeatConfig.Interval(60) == 16, "child compositor feeds selected physical rate");
         var old = json.Deserialize<SeatConfig>("{\"monitor\":\"old\"}");
         Check(old.RateFor("old") == 0 && old.pauseDevices.Length == 0, "existing profiles follow Windows and return input");
-        var undo = new Changed { devices = seat.devices.ToList() };
+        var undo = new Changed { monitor = "M1", devices = seat.devices.ToList() };
         var returned = new List<string>();
         var failed = undo.ReturnDevices(seat.pauseDevices, returned.Add, Console.WriteLine);
         Check(failed.Count == 0 && returned.SequenceEqual(new[]{"0002:0002"}) && undo.parked && undo.devices.SequenceEqual(seat.pauseDevices), "only keyboard returned");
         undo = json.Deserialize<Changed>(json.Serialize(undo));
+        Check(undo.monitor == "M1" && json.Deserialize<Changed>("{}").monitor == null, "remember the seat display and support old journals");
         undo.ReturnDevices(null, returned.Add, Console.WriteLine);
         Check(!undo.parked && undo.devices.Count == 0 && returned.Last() == "0001:0001", "manual release after reading journal");
         undo = new Changed { devices = new List<string> { "shared", "shared" } };
