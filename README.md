@@ -4,18 +4,19 @@ An isolated Windows x64 experiment based on the `desktop` branch at `dcc6175`. L
 
 ## Control your seat
 
-Open **Second Seat Lab - Control** on your desktop or run `%ProgramFiles%\SeatLab\SeatLabControl.exe`. The control window runs as the main user. It opens on demand and works alongside the tray.
+Open **Second Seat Lab - Control** on your desktop or run `%ProgramFiles%\SeatLab\SeatLabControl.exe`. The 664 × 444 window (at 100% scaling) contains **Home** and six settings pages. It opens on demand as the main user and works alongside the tray.
 
-- Choose **Start service** if needed, then **Open seat**. Use **Settings** while the seat is closed. Windows asks for administrator approval to edit settings or manage the service.
-- **View settings** is read-only while the seat is active. The panel shows the refresh rate and, separately, recent frames per second reported by the viewer. This counts frames submitted by the viewer. It cannot measure game rendering or individual frames reaching the physical screen.
+- On **Home**, choose **Start service** if needed, then **Open seat**. Select a page in the sidebar to edit your settings while the seat is closed. Returning home keeps drafts until the window closes. Opening a seat uses the saved profile.
+- Choose **Save** to apply your edits. Windows asks for administrator approval when saving or managing the service. The installed helper checks the main user, session and profile version. It receives changes through a single local pipe. The password stays out of command arguments and profile JSON.
+- Settings become read-only while the seat is active. The panel shows the refresh rate and, separately, recent frames per second reported by the viewer. This counts frames submitted by the viewer. It cannot measure game rendering or individual frames reaching the physical screen.
 - **Control seat 2**, **Start desktop** and **Resume services** appear when the active profile and session support them. **Close seat** requires confirmation and signs the second account out. Save work first.
-- Closing the window leaves the session running. The panel stops reading the viewer log when minimized and exits when closed. After closing the seat you can release paused devices or stop the service. Exit the panel before updating or uninstalling Lab.
+- Closing the window leaves the session running. The panel stops reading the viewer log when minimized or on a settings page and exits when closed. After closing the seat you can release paused devices or stop the service. Exit the panel before updating or uninstalling Lab.
 
 ![Control window with a sample 200 Hz profile and an illustrative 60 FPS viewer reading](media/lab-control.png)
 
 ## Settings
 
-First-time setup opens **Windows account**. An existing installation opens **Display & sound**. The account page holds the user and masked password fields. Keep the password blank to reuse the saved password for the same account. **Mouse & keyboard** holds device selection and handoff, **Session & apps** controls the desktop and startup apps, **User services** lets you pause selected per-user services, and **System** contains the RDP CPU and service startup switches. Text smoothing is local to the application. Native password entry and Windows dialogs retain system rendering.
+First-time setup opens **Windows account**. The desktop shortcut opens **Home**. **Account** holds the user and masked password fields. Keep the password blank to reuse the saved password for the same account. **Input** holds device selection and handoff, **Session & apps** controls the desktop and startup apps, **User services** lets you pause selected per-user services, and **System** contains the RDP CPU and service startup switches. Text smoothing is local to the application. Native password entry and Windows dialogs retain system rendering.
 
 ![Windows account page using sample data](media/lab-account.png)
 
@@ -27,7 +28,7 @@ Open **SeatLabPreview.exe**. It uses sample devices and a sample account. You ca
 
 ## Main mouse and keyboard
 
-In **Mouse & keyboard**, choose how you want to control seat 2.
+In **Input**, choose how you want to control seat 2.
 
 - **Use main mouse and keyboard only** is on by default. No USB driver reassignment is needed.
 - For separate devices, turn that option off, choose the second mouse and keyboard and enable **Allow takeover from main controls**. Turn takeover off to reserve the shortcut for another app.

@@ -74,7 +74,8 @@ Use the offline tests in README.md before any live work. Keep live sign-in, serv
 | `seatview.cpp`, `SeatWindows.h` | `send` and `show`: the picture. `apart` and `back`: the monitor layout |
 | `seatsound.cpp` | Audio capture and playback threads in the two media workers |
 | `Session.cs` | Starting processes in other sessions, child session calls |
-| `ControlCenter.cs`, `ControlClient.cs` | On-demand window and verified status subscription. Use `tests/control.cmd` for offline button routing. |
+| `ControlCenter.cs`, `ControlClient.cs`, `PanelHost.cs` | Home, inline navigation and service status. Use `tests/control.cmd` for offline routing and save tests. |
+| `PanelSave.cs` | One-use edit channel to the matching installed Setup helper. Keep passwords out of logs, command lines and settings JSON. |
 | `SeatDoor.cs`, `SeatTray.cs`, `SeatPause.cs` | The pipe between the service and the tray, the tray icon, the `hold` file |
 | `SeatSetup.cs`, `SeatDesign.cs` | The setup: the window, `/quiet`, `/remove` |
 | `seateye.cpp` | Test helper: records what arrives inside the seat |
