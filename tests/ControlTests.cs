@@ -25,6 +25,14 @@ static class ControlTests
     {
         ControlClientTests.Main();
         PanelSaveTests.Run();
+        var work=new Rectangle(-1920,30,1920,1050);
+        var box=new Size(664,444);
+        var stranded=new Rectangle(2548,1413,664,444);
+        var returned=FirstSeatDisplay.Fit(work,stranded,box,false);
+        Check(returned==new Rectangle(-1292,333,664,444),"recover off-screen control panel");
+        Check(FirstSeatDisplay.Fit(work,returned,box,false)==returned,"preserve owner position");
+        Check(FirstSeatDisplay.Fit(work,new Rectangle(-50,800,664,444),box,false)==new Rectangle(-664,636,664,444),"clamp at edge");
+        Check(FirstSeatDisplay.Fit(new Rectangle(0,0,500,360),stranded,box,true)==new Rectangle(0,0,500,360),"small owner screen");
         var now=new TimeSpan(12,0,2);
         string line="12:00:00.500 shown 180 skipped 15\r\nsound 3\r\n12:00:01.500 shown 197 skipped 2\r\n";
         Check(OutputMeter.Parse(line,now)==197,"viewer count");

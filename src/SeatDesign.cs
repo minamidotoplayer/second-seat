@@ -311,6 +311,34 @@ sealed class SeatLabel : Label
     }
 }
 
+// Match the viewer's choice of the owner's screen before and after it changes
+// the display layout. Windows can still call the second seat "primary".
+static class FirstSeatDisplay
+{
+    internal static Rectangle WorkingArea(string monitor)
+    {
+        var primary=Screen.PrimaryScreen;
+        if (primary==null) return SystemInformation.WorkingArea;
+        if (!string.IsNullOrEmpty(monitor) && Screen.AllScreens.Length>1) {
+            var second=Hardware.ScreenOf(new Choice {Path=monitor});
+            if ((second!=null && second.Primary) || string.Equals(primary.DeviceName,monitor,StringComparison.OrdinalIgnoreCase)) {
+                var other=Screen.AllScreens.FirstOrDefault(screen=>!screen.Primary);
+                if (other!=null) return other.WorkingArea;
+            }
+        }
+        return primary.WorkingArea;
+    }
+
+    internal static Rectangle Fit(Rectangle work, Rectangle current, Size size, bool center)
+    {
+        int width=Math.Min(work.Width,size.Width), height=Math.Min(work.Height,size.Height);
+        if (center || !current.IntersectsWith(work))
+            return new Rectangle(work.X+(work.Width-width)/2,work.Y+(work.Height-height)/2,width,height);
+        return new Rectangle(Math.Max(work.Left,Math.Min(current.X,work.Right-width)),
+            Math.Max(work.Top,Math.Min(current.Y,work.Bottom-height)),width,height);
+    }
+}
+
 partial class SetupForm
 {
     const int Rail=172, LeftEdge=Rail+20, FormWidth=664, FormHeight=444, ContentWidth=FormWidth-LeftEdge-20;
@@ -583,11 +611,41 @@ partial class SetupForm
         Caption("Use Start service on Home to bring it back.",LeftEdge,322,ContentWidth,25,Ink.Small,Ink.Sub);
     }
 
+    bool placing, moving, placementPending;
+    void PlaceOnFirstSeat(bool center)
+    {
+        if (placing || moving || IsDisposed || Disposing || WindowState!=FormWindowState.Normal) return;
+        if (!center && (!Visible || Setup.Preview)) return;
+        placing=true;
+        try {
+            // A selection in the editor is only a draft until Save succeeds.
+            var selected=done ? monitor.SelectedItem as Choice : null;
+            string saved=unified ? home.SavedMonitor : selected!=null ? selected.Value : null;
+            var work=FirstSeatDisplay.WorkingArea(saved ?? Was("monitor"));
+            if (work.Width<=0 || work.Height<=0) return;
+            var size=table.Size;
+            if (size.Width>work.Width) size.Height+=SystemInformation.HorizontalScrollBarHeight;
+            if (size.Height>work.Height) size.Width+=SystemInformation.VerticalScrollBarWidth;
+            var target=FirstSeatDisplay.Fit(work,Bounds,size,center);
+            AutoScroll=table.Width>work.Width || table.Height>work.Height;
+            if (Bounds!=target) Bounds=target;
+        } finally {placing=false;}
+    }
+
+    void QueuePlacement()
+    {
+        // Defer until WinForms has invalidated the previous screen list.
+        if (placementPending || moving || placing || Setup.Preview || !Visible || !IsHandleCreated ||
+            Disposing || WindowState!=FormWindowState.Normal) return;
+        placementPending=true;
+        BeginInvoke((Action)(()=>{placementPending=false; PlaceOnFirstSeat(false);}));
+    }
+
     void Design()
     {
         SuspendLayout(); table.SuspendLayout(); Ink.StyleTips(tip);
         Text = "Second Seat Lab"; Font = Ink.Body; ForeColor = Ink.Text; BackColor = Ink.Paper;
-        FormBorderStyle = FormBorderStyle.None; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.None; MaximizeBox = false; StartPosition = FormStartPosition.Manual;
         AutoScaleDimensions = new SizeF(96,96); AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(FormWidth, FormHeight);
         Icon = Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location);
@@ -627,10 +685,15 @@ partial class SetupForm
         FormClosing += (s,e) => { if (saving && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
         Disposed += (s,e) => tip.Dispose();
         table.ResumeLayout(); ResumeLayout(true);
-        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
-        int extra = table.Height > work.Height ? SystemInformation.VerticalScrollBarWidth : 0;
-        AutoScroll = extra > 0 || table.Width > work.Width;
-        ClientSize = new Size(Math.Min(work.Width, table.Width + extra), Math.Min(work.Height, table.Height));
+        PlaceOnFirstSeat(true);
+        if (!Setup.Preview) {
+            Load+=(s,e)=>PlaceOnFirstSeat(true);
+            ResizeBegin+=(s,e)=>moving=true;
+            ResizeEnd+=(s,e)=>{moving=false; QueuePlacement();};
+            Resize+=(s,e)=>QueuePlacement();
+            LocationChanged+=(s,e)=>QueuePlacement();
+            table.EnabledChanged+=(s,e)=>{if(table.Enabled) QueuePlacement();};
+        }
         if (!unified) ActiveControl = go;
     }
 

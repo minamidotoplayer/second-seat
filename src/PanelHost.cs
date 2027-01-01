@@ -28,6 +28,7 @@ partial class SetupForm
         cancel.Text="Back"; cancel.Click+=(s,e)=>ShowHome();
         go.Text="Save";
         home.StateChanged+=()=>{
+            QueuePlacement();
             if(!homeTab.Chosen) UpdateEditor();
         };
         Shown+=(s,e)=>home.Connect();

@@ -131,12 +131,22 @@ sealed class SharedInput : Form
         var raw = new Raw { Page = 1, Usage = 2, Flags = take ? 0x30 : 1, Target = take ? Handle : IntPtr.Zero };
         return RegisterRawInputDevices(new[]{raw},1,Marshal.SizeOf(typeof(Raw)));
     }
+    // The viewer may already be on the former primary while the shell is
+    // still processing a display change. Keep control and capture off it.
+    internal static Rectangle OwnerArea()
+    {
+        var screen=Screen.PrimaryScreen;
+        var viewer=FindWindowW("SeatLabView","Seat Lab view");
+        if (viewer!=IntPtr.Zero && screen!=null && Screen.FromHandle(viewer).DeviceName==screen.DeviceName)
+            foreach(var other in Screen.AllScreens) if(!other.Primary)return other.WorkingArea;
+        return screen==null ? SystemInformation.WorkingArea : screen.WorkingArea;
+    }
     void Toggle()
     {
         if (active) { Return(true); return; }
         if (Visible) { timeout.Stop(); Hide(); return; }
         previous = GetForegroundWindow(); home = Cursor.Position;
-        var area = Screen.PrimaryScreen.WorkingArea;
+        var area = OwnerArea();
         Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 8);
         caption.Text="Click to control seat 2";
         caption.Cursor=Cursors.Hand;

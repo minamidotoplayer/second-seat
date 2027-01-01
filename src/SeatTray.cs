@@ -30,6 +30,16 @@ sealed class SeatMenu : ContextMenuStrip
         }
     }
 
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        // Explorer owns the notification icon. Keep our menu on the owner
+        // display if Explorer still uses a previous screen configuration.
+        var area=SharedInput.OwnerArea();
+        if (area.IntersectsWith(Bounds)) return;
+        Location=new Point(Math.Max(area.Left,area.Right-Width-6),Math.Max(area.Top,area.Bottom-Height-6));
+    }
+
     sealed class PaintMenu : ToolStripRenderer
     {
         static readonly Color paper = Color.FromArgb(29,35,41), accent = Color.FromArgb(255,123,65);
@@ -93,7 +103,7 @@ class SeatTray : ApplicationContext
 
     readonly NotifyIcon icon = new NotifyIcon { Visible = true }; readonly Control ui = new Control();
     readonly ToolStripMenuItem state = new ToolStripMenuItem { Enabled = false }, act = new ToolStripMenuItem();
-    readonly ToolStripMenuItem release = new ToolStripMenuItem("Release devices"), settings = new ToolStripMenuItem("Settings…");
+    readonly ToolStripMenuItem release = new ToolStripMenuItem("Release devices"), settings = new ToolStripMenuItem("Open control panel");
     readonly ToolStripMenuItem stop = new ToolStripMenuItem("Stop service"), swap = new ToolStripMenuItem("Control seat 2    " + SharedInput.Shortcut),
         desktop = new ToolStripMenuItem("Start desktop on seat 2");
     readonly ToolStripMenuItem resume = new ToolStripMenuItem("Resume user services");
@@ -116,7 +126,7 @@ class SeatTray : ApplicationContext
         release.Click += (s, e) => Ask("release");
         settings.Click += (s, e) =>
         {
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Files.Bin, "Setup.exe")) { UseShellExecute = true }); }
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Files.Bin, "SeatLabControl.exe")) { UseShellExecute = true, WorkingDirectory=Files.Bin }); }
             catch (System.ComponentModel.Win32Exception ex) { if (ex.NativeErrorCode != 1223) icon.ShowBalloonTip(5000, "Second Seat Lab", ex.Message, ToolTipIcon.Error); }
         };
         blink.Tick += (s, e) => { lit = !lit; Draw(); };
@@ -165,8 +175,7 @@ class SeatTray : ApplicationContext
         state.Text = "Second Seat Lab · " + name + (text == "" ? "" : " · " + text); icon.Text = state.Text.Length < 64 ? state.Text : state.Text.Substring(0, 62) + "…";
         act.Text = now == Phase.Open ? "Close seat" : now == Phase.Opening ? "Cancel" : now == Phase.Failed ? "Try again" : "Open seat"; act.Enabled = now != Phase.Closing;
         release.Visible = now == Phase.Parked || now == Phase.Failed && File.Exists(Path.Combine(Files.Data, "changed.json"));
-        settings.Enabled = SeatConfig.CanStop(now);
-        stop.Visible = service != null && settings.Enabled;
+        stop.Visible = service != null && SeatConfig.CanStop(now);
         resume.Visible = desktop.Visible = swap.Visible = false;
         if (service == null) { act.Text = "Start service"; state.Text = icon.Text = "Second Seat Lab · Offline"; }
         if (now == Phase.Open) try {

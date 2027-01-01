@@ -4,7 +4,7 @@ An isolated Windows x64 experiment based on the `desktop` branch at `dcc6175`. L
 
 ## Control your seat
 
-Open **Second Seat Lab - Control** on your desktop or run `%ProgramFiles%\SeatLab\SeatLabControl.exe`. The 664 × 444 window (at 100% scaling) contains **Home** and six settings pages. It opens on demand as the main user and works alongside the tray.
+Open **Second Seat Lab - Control** on your desktop or run `%ProgramFiles%\SeatLab\SeatLabControl.exe`. The 664 × 444 window (at 100% scaling) contains **Home** and six settings pages. It opens on demand as the main user and works alongside the tray. Choose **Open control panel** in the tray for the same window, including while seat 2 is live. Reopening the shortcut brings the existing window back to the first display.
 
 - On **Home**, choose **Start service** if needed, then **Open seat**. Select a page in the sidebar to edit your settings while the seat is closed. Returning home keeps drafts until the window closes. Opening a seat uses the saved profile.
 - Choose **Save** to apply your edits. Windows asks for administrator approval when saving or managing the service. The installed helper checks the main user, session and profile version. It receives changes through a single local pipe. The password stays out of command arguments and profile JSON.
@@ -13,6 +13,8 @@ Open **Second Seat Lab - Control** on your desktop or run `%ProgramFiles%\SeatLa
 - Closing the window leaves the session running. The panel stops reading the viewer log when minimized or on a settings page and exits when closed. After closing the seat you can release paused devices or stop the service. Exit the panel before updating or uninstalling Lab.
 
 ![Control window with a sample 200 Hz profile and an illustrative 60 FPS viewer reading](media/lab-control.png)
+
+If the assigned display is the Windows primary monitor, Lab positions the panel, setup and takeover prompt on the remaining display. It recalculates the position after display changes. Windows controls the location of the notification area. The viewer temporarily moves the primary display to the first seat while running and restores the saved Windows layout on close.
 
 ## Settings
 

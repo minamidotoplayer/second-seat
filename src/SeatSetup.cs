@@ -27,7 +27,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Second Seat Lab setup")]
 #endif
 [assembly: AssemblyProduct("Second Seat Lab")]
-[assembly: AssemblyVersion("0.1.1.2")]
+[assembly: AssemblyVersion("0.1.2.0")]
 
 class Choice
 {
@@ -556,7 +556,13 @@ partial class SetupForm : Form
 
     void Find(Label what, string how) { wanted = what; moved = 0; if (what == mouse) mouseId = null; else keyboardId = null; what.Text = "Listening…"; Say(how, false); ActiveControl = null; }
 
-    protected override void WndProc(ref Message m) { if (m.Msg == 0xff) Heard(m.LParam); base.WndProc(ref m); }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg==ControlCenter.ReturnToOwner && unified) { PlaceOnFirstSeat(false); return; }
+        if (m.Msg==0xff) Heard(m.LParam);
+        base.WndProc(ref m);
+        if (m.Msg==0x007e || (m.Msg==0x001a && m.WParam==(IntPtr)0x2f)) QueuePlacement();
+    }
 
     // In the find mode the second keyboard must not press the buttons of this window.
     protected override bool ProcessCmdKey(ref Message m, Keys key)

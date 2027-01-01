@@ -150,6 +150,9 @@ sealed class PanelButton : Button
 sealed class ControlCenter : Panel
 {
     internal const string Caption="Second Seat Lab  /  Control";
+    internal const int ReturnToOwner=0x8034;
+    internal string SavedMonitor { get {return string.IsNullOrEmpty(displayId) ? null : displayId;} }
+    [DllImport("user32")] static extern bool PostMessageW(IntPtr window,int msg,IntPtr wp,IntPtr lp);
     [DllImport("user32")] static extern bool SetProcessDpiAwarenessContext(IntPtr dpi);
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowW(string cls,string title);
     [DllImport("user32")] static extern bool ShowWindow(IntPtr window,int how);
@@ -179,7 +182,11 @@ sealed class ControlCenter : Panel
             SetProcessDpiAwarenessContext((IntPtr)(-4));
             if (!first) {
                 var old=FindWindowW(null,Caption);
-                if (old!=IntPtr.Zero) {ShowWindow(old,9); SetForegroundWindow(old);}
+                if (old!=IntPtr.Zero) {
+                    ShowWindow(old,9);
+                    PostMessageW(old,ReturnToOwner,IntPtr.Zero,IntPtr.Zero);
+                    SetForegroundWindow(old);
+                }
                 return;
             }
             Application.EnableVisualStyles();
