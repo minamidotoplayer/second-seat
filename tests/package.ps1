@@ -25,8 +25,8 @@ try {
     }
 } finally { $archive.Dispose(); $payload.Dispose() }
 if ($checkedFiles.Count -ne @(Get-ChildItem -LiteralPath $dist -File).Count) { throw 'Payload file count mismatch' }
-if ($checkedFiles.Count -ne 22 -or $checkedFiles.ContainsKey('Seat.exe')) { throw 'Unexpected Lab distribution' }
-foreach ($required in 'SeatLab.exe','seatlab.dll','seatlink.dll','seatview.exe','seateye.exe','Setup.exe','freerdp3.dll','freerdp-client3.dll','winpr3.dll','libz.dll') {
+if ($checkedFiles.Count -ne 23 -or $checkedFiles.ContainsKey('Seat.exe')) { throw 'Unexpected Lab distribution' }
+foreach ($required in 'SeatLab.exe','SeatLabControl.exe','seatlab.dll','seatlink.dll','seatview.exe','seateye.exe','Setup.exe','freerdp3.dll','freerdp-client3.dll','winpr3.dll','libz.dll') {
     if (!$checkedFiles.ContainsKey($required)) { throw "Missing $required" }
 }
 Write-Output "Verified $($checkedFiles.Count) embedded files against dist"

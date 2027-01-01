@@ -17,6 +17,39 @@ static class Ink
     public static readonly Font Body = new Font("Segoe UI", 10.5f), Strong = new Font("Segoe UI Semibold", 10.5f),
         Small = new Font("Segoe UI", 9.5f), Heading = new Font("Bahnschrift", 15, FontStyle.Bold),
         Title = new Font("Bahnschrift", 23, FontStyle.Bold), Mono = new Font("Consolas", 10.5f);
+
+    // Keep text smoothing local to the app, even with system font smoothing turned off.
+    public static void Write(Graphics g, string text, Font font, RectangleF area, Color color,
+        StringAlignment align = StringAlignment.Near, bool wrap = false, StringTrimming trim = StringTrimming.EllipsisCharacter)
+    {
+        if (string.IsNullOrEmpty(text) || area.Width <= 0 || area.Height <= 0) return;
+        var old = g.TextRenderingHint;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        using (var b = new SolidBrush(color))
+        using (var format = new StringFormat {
+            Alignment = align, LineAlignment = StringAlignment.Center, Trimming = trim,
+            FormatFlags = wrap ? StringFormatFlags.LineLimit : StringFormatFlags.NoWrap
+        }) g.DrawString(text, font, b, area, format);
+        g.TextRenderingHint = old;
+    }
+
+    public static void StyleTips(ToolTip tip)
+    {
+        tip.OwnerDraw=true;
+        tip.Popup += (s,e) => {
+            if (e.AssociatedControl == null) return;
+            using (var g=e.AssociatedControl.CreateGraphics()) {
+                g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+                var size=Size.Ceiling(g.MeasureString(tip.GetToolTip(e.AssociatedControl),Small,(int)(460*g.DpiX/96f)));
+                e.ToolTipSize=new Size(size.Width+16,size.Height+12);
+            }
+        };
+        tip.Draw += (s,e) => {
+            e.DrawBackground(); e.DrawBorder();
+            Write(e.Graphics,e.ToolTipText,Small,Rectangle.Inflate(e.Bounds,-7,-5),tip.ForeColor,wrap:true);
+        };
+    }
+
     public static GraphicsPath Box(float x, float y, float w, float h, float radius)
     {
         float d = radius * 2;
@@ -47,6 +80,9 @@ static class Ink
         {
             switch (icon)
             {
+                case "user":
+                    g.DrawEllipse(p, 6, 1, 8, 8);
+                    g.DrawArc(p, 2, 12, 16, 13, 180, 180); break;
                 case "sliders":
                     for (int i=0; i<3; ++i) {
                         int cx=i==1 ? 14 : 6, cy=4+i*6;
@@ -117,11 +153,12 @@ sealed class SeatButton : Button
         g.Clear(Parent.BackColor);
         Ink.Frame(g, this, bg, dark ? Ink.Hex(0x495057) : main || flat ? bg : Ink.Border, Focused && ShowFocusCues);
         float s = g.DpiX / 96f, space = icon == null ? 0 : (Text == "" ? 18 : 25) * s;
-        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-        float start = (Width - space - TextRenderer.MeasureText(g, Text, Font, Size, flags).Width) / 2;
-        if (icon != null) Ink.Symbol(g, icon, fg, start, (Height - 18 * s) / 2, 18 * s);
-        if (Text.Length > 0) TextRenderer.DrawText(g, Text, Font, new Rectangle((int)(start + space), 0, Width, Height),
-            fg, flags | TextFormatFlags.VerticalCenter);
+        if (icon != null) {
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            float start = (Width - space - g.MeasureString(Text, Font).Width) / 2;
+            Ink.Symbol(g, icon, fg, Math.Max(0, start), (Height - 18 * s) / 2, 18 * s);
+        }
+        Ink.Write(g, Text, Font, new RectangleF(space, 0, Width - space, Height), fg, StringAlignment.Center);
     }
 }
 
@@ -183,9 +220,7 @@ sealed class SeatField : Panel
         string value = e.Index < 0 ? "Choose " + editor.AccessibleName.ToLowerInvariant() : combo.GetItemText(combo.Items[e.Index]);
         var area = e.Bounds;
         if (list) { area.X += 7; area.Width -= 14; }
-        TextRenderer.DrawText(e.Graphics, value, editor.Font, area, e.Index < 0 ? Ink.Sub : Ink.Text,
-            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        Ink.Write(e.Graphics, value, editor.Font, area, e.Index < 0 ? Ink.Sub : Ink.Text);
     }
     void Pick() { if (editor.Enabled) { editor.Focus(); if (combo != null) combo.DroppedDown = true; } }
     protected override void OnLayout(LayoutEventArgs e)
@@ -215,11 +250,12 @@ sealed class SeatPreview : Panel
     public void ShowMode(Choice screen, Choice rate)
     {
         model = screen == null ? "Select a monitor" : screen.Name.Split('(')[0].Trim();
-        mode = screen == null ? "No display selected" :
+        mode = screen == null ? "No display selected" : screen.Size.IsEmpty ? "Display disconnected" :
             screen.Size.Width + " × " + screen.Size.Height + "  /  " + (rate == null ? "Auto" : rate.Name.Replace("Auto · ", "Auto "));
         AccessibleName = model + ", " + mode;
         Invalidate();
     }
+    public string Mode { get { return mode; } }
 
     static void Label(Graphics g, string text, string family, float size, Color ink, int x, int y, int width, bool strong)
     {
@@ -234,7 +270,7 @@ sealed class SeatPreview : Panel
         for (int i = 0; i < pts.Length; i++) pts[i] = new Point(corners[2*i], corners[2*i+1]);
         using (var b = new SolidBrush(Ink.Hex(color))) g.FillPolygon(b, pts);
     }
-    static void Station(Graphics g)
+    internal static void Station(Graphics g)
     {
         using (var wire = new Pen(Ink.Hex(0x697079), 1.5f))
         {
@@ -300,12 +336,13 @@ sealed class SeatPreview : Panel
         var g = e.Graphics;
         g.ScaleTransform(Width/318f, Height/684f);
         g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using (var bg = new LinearGradientBrush(new Point(0,0), new Point(0,684), Ink.Hex(0x222930), Ink.Rail))
-            g.FillRectangle(bg, 0, 0, 318, 684);
+        g.Clear(Ink.Rail);
+        using (var bg = new LinearGradientBrush(new Point(0,0), new Point(0,72), Ink.Hex(0x222930), Ink.Rail))
+            g.FillRectangle(bg, 0, 0, 318, 72);
         using (var dot = new SolidBrush(Ink.Hex(0x42494e)))
-            for (int j = 0; j < 12; j++) for (int i = 0; i < 20; i++) g.FillEllipse(dot, 7 + i*16, 292 + j*15, 1.6f,1.6f);
+            for (int j = 0; j < 12; j++) for (int i = 0; i < 20; i++) g.FillEllipse(dot, 7 + i*16, 384 + j*15, 1.6f,1.6f);
         using (var p = new Pen(Ink.Hex(0x707982), 1))
-            foreach (int x in new[] {24,294}) foreach (int y in new[] {292,460}) {
+            foreach (int x in new[] {24,294}) foreach (int y in new[] {384,549}) {
                 g.DrawLine(p, x-4,y,x+4,y); g.DrawLine(p,x,y-4,x,y+4);
             }
         Ink.Fill(g, Ink.Orange, 29, 27, 23, 17, 3);
@@ -315,10 +352,10 @@ sealed class SeatPreview : Panel
         Label(g,"Second Seat","Bahnschrift",24,Color.White,70,26,160,true);
         Ink.Fill(g,Ink.Orange,239,29,49,22,4);
         Label(g,"LAB","Consolas",15,Ink.Rail,249,31,37,true);
-        var old=g.Save(); g.TranslateTransform(67,220); g.ScaleTransform(.58f,.58f); Station(g); g.Restore(old);
-        Label(g,"S E L E C T E D   D I S P L A Y","Consolas",12,Ink.Orange,29,482,267,true);
-        Label(g,model,"Bahnschrift",27,Color.White,27,509,264,true);
-        Label(g,mode,"Consolas",15,Ink.Hex(0xc7ced2),29,548,265,false);
+        var old=g.Save(); g.TranslateTransform(76,324); g.ScaleTransform(.52f,.52f); Station(g); g.Restore(old);
+        Label(g,"S E L E C T E D   D I S P L A Y","Consolas",12,Ink.Orange,29,574,267,true);
+        Label(g,model,"Bahnschrift",27,Color.White,27,598,264,true);
+        Label(g,mode,"Consolas",15,Ink.Hex(0xc7ced2),29,635,265,false);
     }
 }
 
@@ -329,7 +366,7 @@ sealed class SeatSection : Button
     public bool Chosen;
     public SeatSection(string title,string symbol)
     {
-        Text=title; icon=symbol; Cursor=Cursors.Hand; Font=Ink.Strong;
+        Text=title; icon=symbol; Cursor=Cursors.Hand; Font=Ink.Strong; UseMnemonic=false;
         FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0; DoubleBuffered=true;
         AccessibleRole=AccessibleRole.PageTab;
     }
@@ -341,24 +378,27 @@ sealed class SeatSection : Button
         var fg=Chosen ? Color.White : Ink.Hex(0xc4cbd0);
         float s=Width/278f; g.SmoothingMode=SmoothingMode.AntiAlias;
         if (Chosen || hover) Ink.Fill(g,Ink.Hex(Chosen ? 0x363e45 : 0x282e34),0,0,Width,Height,8*s);
-        if (Chosen) Ink.Fill(g,Ink.Orange,0,11*s,3*s,24*s,1.4f*s);
-        Ink.Symbol(g,icon,Chosen ? Ink.Orange : fg,15*s,12*s,22*s);
-        TextRenderer.DrawText(g,Text,Font,new Rectangle((int)(49*s),0,Width-(int)(64*s),Height),
-            fg,TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+        if (Chosen) Ink.Fill(g,Ink.Orange,0,(Height-24*s)/2,3*s,24*s,1.4f*s);
+        Ink.Symbol(g,icon,Chosen ? Ink.Orange : fg,15*s,(Height-22*s)/2,22*s);
+        Ink.Write(g,Text,Font,new RectangleF(47*s,0,Width-62*s,Height),fg);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g,new Rectangle(4,3,Width-8,Height-6),fg,Ink.Rail);
     }
 }
 
 
-sealed class SeatHeading : Label
+sealed class SeatLabel : Label
 {
+    public SeatLabel()
+    {
+        DoubleBuffered = true; UseMnemonic = false; TextAlign = ContentAlignment.MiddleLeft;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    }
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.Clear(Parent.BackColor);
-        e.Graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-        using (var b = new SolidBrush(ForeColor))
-            e.Graphics.DrawString(Text, Font, b, new RectangleF(-2, 0, Width + 2, Height), fmt);
+        var align = TextAlign == ContentAlignment.MiddleRight ? StringAlignment.Far :
+            TextAlign == ContentAlignment.MiddleCenter ? StringAlignment.Center : StringAlignment.Near;
+        Ink.Write(e.Graphics, Text, Font, new RectangleF(-2, 0, Width + 4, Height),
+            ForeColor, align, Height >= Font.GetHeight(e.Graphics) * 2);
     }
 }
 
@@ -367,7 +407,7 @@ partial class SetupForm
     const int Rail = 318, LeftEdge = 356, FormWidth = 946, FormHeight = 684;
     readonly Panel table = new Panel {BackColor = Ink.Paper};
     readonly SeatPreview preview = new SeatPreview();
-    readonly Button identify = new SeatButton("Identify monitor", "target", "rail");
+    readonly Button identify = new SeatButton("Identify monitor", "target", "light");
     readonly Button cancel = new SeatButton("Cancel", null, "flat");
     readonly ToolTip tip = new ToolTip { InitialDelay = 350, AutoPopDelay = 10000 };
     bool saving;
@@ -387,9 +427,7 @@ partial class SetupForm
     }
     Label Caption(string text, int x, int y, int width, int height, Font font, Color ink)
     {
-        Label label = font == Ink.Title || font == Ink.Heading ? new SeatHeading() : new Label();
-        label.Text = text; label.AutoEllipsis = true; label.UseMnemonic = false;
-        label.TextAlign = ContentAlignment.MiddleLeft; label.Font = font; label.ForeColor = ink;
+        var label = new SeatLabel { Text = text, AutoEllipsis = true, Font = font, ForeColor = ink };
         return Put(label, x,y,width,height);
     }
     void IconAt(string name, int x, int y, int size)
@@ -420,14 +458,20 @@ partial class SetupForm
     readonly CheckBox takeover = new SeatSwitch("takeover");
     readonly CheckBox sharedInput = new SeatSwitch("shared"), onlyApps = new SeatSwitch("apps"), lowCpu = new SeatSwitch("CPU"), autoService = new SeatSwitch("service");
     readonly CheckBox[] optional = SeatApps.Optional.Select(name => (CheckBox)new SeatSwitch(name)).ToArray();
-    readonly SeatSection[] sections = {new SeatSection("Display & input","monitor"), new SeatSection("Session & apps","apps"), new SeatSection("User services","sliders"), new SeatSection("System","speed")};
-    readonly System.Collections.Generic.List<Control>[] pages = Enumerable.Range(0,4).Select(i=>new System.Collections.Generic.List<Control>()).ToArray();
+    const int AccountTab=0, DisplayTab=1, InputTab=2, SessionTab=3, ServicesTab=4, SystemTab=5;
+    readonly SeatSection[] sections = {
+        new SeatSection("Windows account","user"), new SeatSection("Display & sound","monitor"),
+        new SeatSection("Mouse & keyboard","mouse"), new SeatSection("Session & apps","apps"),
+        new SeatSection("User services","sliders"), new SeatSection("System","speed")
+    };
+    readonly System.Collections.Generic.List<Control>[] pages = Enumerable.Range(0,SystemTab+1).Select(i=>new System.Collections.Generic.List<Control>()).ToArray();
     readonly ListBox apps = new ListBox { BorderStyle=BorderStyle.None, IntegralHeight=false, DrawMode=DrawMode.OwnerDrawFixed, BackColor=Color.White, AccessibleName="Startup apps" };
     readonly Button addApp = new SeatButton("Add app","plus","light"), removeApp = new SeatButton("Remove",null,"flat");
-    Label pageTitle, appHint, shareHint, takeoverHint;
+    Label pageTitle, appHint, shareHint, takeoverHint, displayMode;
     int page=-1;
     void ShowPage(int index)
     {
+        if (index < 0 || index >= sections.Length) return;
         if (wanted != null) { wanted.Text="Select Find"; wanted=null; }
         table.SuspendLayout();
         for (int i=0;i<sections.Length;i++) {
@@ -442,20 +486,20 @@ partial class SetupForm
         UpdateList();
     }
 
-    void ToggleRow(CheckBox field,string title,string hint,int top)
+    Label ToggleRow(CheckBox field,string title,string hint,int top)
     {
         Caption(title,LeftEdge,top,474,24,Ink.Strong,Ink.Text);
-        Caption(hint,LeftEdge,top+27,486,38,Ink.Small,Ink.Sub);
         field.AccessibleName=title;
         Put(field,856,top+10,52,32);
+        return Caption(hint,LeftEdge,top+27,486,38,Ink.Small,Ink.Sub);
     }
 
     void UpdateList()
     {
-        appHint.Visible=sections[1].Chosen && apps.Items.Count==0;
-        apps.Visible=sections[1].Chosen && apps.Items.Count>0;
-        removeApp.Enabled=apps.SelectedIndex>=0 && !done;
-        addApp.Enabled=apps.Items.Count<24 && !done;
+        appHint.Visible=sections[SessionTab].Chosen && apps.Items.Count==0;
+        apps.Visible=sections[SessionTab].Chosen && apps.Items.Count>0;
+        removeApp.Enabled=apps.SelectedIndex>=0 && !done && !inspecting;
+        addApp.Enabled=apps.Items.Count<24 && !done && !inspecting;
     }
     void PickApps()
     {
@@ -483,7 +527,7 @@ partial class SetupForm
     void UpdateUserServices()
     {
         int count=serviceOptions.Count(option=>option.Checked);
-        foreach (var option in serviceOptions) option.Enabled=pauseUsers.Checked && !done;
+        foreach (var option in serviceOptions) option.Enabled=pauseUsers.Checked && !done && !inspecting;
         serviceCount.Text = !pauseUsers.Checked ? "OFF" : count == 0 ? "CHOOSE SERVICES" : count+" OF "+serviceOptions.Length+" SELECTED";
         serviceCount.ForeColor = pauseUsers.Checked ? Ink.Hex(0x99501c) : Ink.Sub;
     }
@@ -510,7 +554,7 @@ partial class SetupForm
             tip.SetToolTip(option,UserServices.Names[i]+"  /  second account only");
         }
         Line(535);
-        Caption("Windows can restart a service on demand. To undo a pause now, choose Resume user services in the Lab tray menu.",LeftEdge,550,550,45,Ink.Small,Ink.Sub);
+        Caption("Windows can restart a service on demand. To restore paused services now, choose Resume services in the control window.",LeftEdge,550,550,45,Ink.Small,Ink.Sub);
         pauseUsers.Checked=profile.pauseUserServices;
         pauseUsers.CheckedChanged+=(s,e)=>UpdateUserServices();
         UpdateUserServices();
@@ -518,7 +562,7 @@ partial class SetupForm
 
     void SessionPage()
     {
-        ToggleRow(onlyApps,"Apps only","Skip Explorer where supported, or request its exit at sign-in. Restore the desktop from the tray.",78);
+        ToggleRow(onlyApps,"Apps only","Skip Explorer when possible. To bring it back, choose Start desktop in the control window.",78);
         Line(159);
         Caption("Startup apps",LeftEdge,174,268,36,Ink.Heading,Ink.Text);
         Put(removeApp,689,173,92,37); Put(addApp,790,173,118,37);
@@ -534,9 +578,8 @@ partial class SetupForm
             using (var b=new SolidBrush(selected ? Ink.Hex(0xffe6d9) : Color.White)) e.Graphics.FillRectangle(b,rect);
             Ink.Symbol(e.Graphics,"apps",Ink.Sub,rect.Height/4,rect.Top+rect.Height*.30f,rect.Height*.4f);
             int x=rect.Height;
-            var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.PathEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
-            TextRenderer.DrawText(e.Graphics,Path.GetFileNameWithoutExtension(path),Ink.Strong,new Rectangle(x,rect.Top+3,rect.Width-x-8,rect.Height/2),Ink.Text,flags);
-            TextRenderer.DrawText(e.Graphics,path,Ink.Small,new Rectangle(x,rect.Top+rect.Height/2-2,rect.Width-x-8,rect.Height/2),Ink.Sub,flags);
+            Ink.Write(e.Graphics,Path.GetFileNameWithoutExtension(path),Ink.Strong,new Rectangle(x,rect.Top+3,rect.Width-x-8,rect.Height/2),Ink.Text);
+            Ink.Write(e.Graphics,path,Ink.Small,new Rectangle(x,rect.Top+rect.Height/2-2,rect.Width-x-8,rect.Height/2),Ink.Sub,trim:StringTrimming.EllipsisPath);
             if ((e.State & DrawItemState.Focus)!=0) e.DrawFocusRectangle();
         };
         apps.SelectedIndexChanged+=(s,e)=>UpdateList();
@@ -556,21 +599,80 @@ partial class SetupForm
             optional[i].Checked=(profile.stopComponents ?? new string[0]).Contains(SeatApps.Optional[i]);
         }
     }
+    void AccountPage()
+    {
+        Caption("Choose a separate local Windows account for seat 2. Your current account stays on the main desktop.",LeftEdge,82,552,48,Ink.Body,Ink.Sub);
+        Field("Local account",user,"user",LeftEdge,158,552);
+        Field("Windows password",password,"lock",LeftEdge,254,552);
+        about.ForeColor=Ink.Sub; about.Font=Ink.Small;
+        Put(about,LeftEdge,332,552,42);
+        Line(397);
+        Caption("Signing in",LeftEdge,417,552,32,Ink.Heading,Ink.Text);
+        Caption("Use the account password. A Windows Hello PIN won’t work here.",LeftEdge,462,552,27,Ink.Body,Ink.Text);
+        Caption("Lab encrypts and saves the password on this PC so seat 2 can sign in automatically. If you change it in Windows, enter the new password here.",LeftEdge,503,552,62,Ink.Body,Ink.Sub);
+    }
+
+    void DisplayPage()
+    {
+        Caption("Second display",LeftEdge,84,345,37,Ink.Heading,Ink.Text);
+        Put(identify,730,84,178,37);
+        identify.Click += (s,e) => Flash(monitor.SelectedItem as Choice);
+        Field("Monitor",monitor,"monitor",LeftEdge,148,336);
+        Field("Refresh rate",refresh,"speed",710,148,198);
+        Caption("Selected mode",LeftEdge,235,172,31,Ink.Strong,Ink.Text);
+        displayMode=Caption("",534,235,374,31,Ink.Mono,Ink.Sub);
+        displayMode.TextAlign=ContentAlignment.MiddleRight;
+        Caption("Auto follows the Windows refresh rate. Lab remembers a separate rate for each monitor.",LeftEdge,276,552,44,Ink.Small,Ink.Sub);
+        Line(350);
+        Caption("Sound",LeftEdge,373,552,32,Ink.Heading,Ink.Text);
+        Field("Audio output",sound,"sound",LeftEdge,428,552);
+        Caption("Choose headphones or speakers for seat 2, or use Windows default to follow your system settings.",LeftEdge,507,552,45,Ink.Small,Ink.Sub);
+    }
+
+    void InputPage()
+    {
+        shareHint=ToggleRow(sharedInput,"Use main mouse and keyboard only","",84);
+        sharedInput.Checked=profile.shareInput;
+        sharedInput.CheckedChanged+=(s,e)=>AdjustInput();
+        Line(177);
+        Caption("Dedicated USB",LeftEdge,202,320,32,Ink.Heading,Ink.Text);
+        Caption("Pause on close",778,204,130,28,Ink.Small,Ink.Sub).TextAlign=ContentAlignment.MiddleRight;
+        InputRow(257,"mouse","Mouse",mouse,findMouse,pauseMouse);
+        InputRow(311,"keys","Keyboard",keyboard,findKeyboard,pauseKeyboard);
+        Caption("Pause keeps a device inactive after seat 2 closes. Open the seat again or choose Release devices in the control window to use it.",LeftEdge,367,552,48,Ink.Small,Ink.Sub);
+        Line(442);
+        takeoverHint=ToggleRow(takeover,"Allow takeover from main controls","",466);
+        takeover.Checked=profile.allowTakeover;
+        AdjustInput();
+    }
+
     void AdjustInput()
     {
-        foreach (var c in new Control[]{mouse,keyboard,findMouse,findKeyboard,pauseKeyboard,pauseMouse}) c.Enabled=!sharedInput.Checked && !done && !Setup.Preview;
+        foreach (var c in new Control[]{mouse,keyboard,findMouse,findKeyboard,pauseKeyboard,pauseMouse}) c.Enabled=!sharedInput.Checked && !done && !Setup.Preview && !inspecting;
         shareHint.Text=sharedInput.Checked ? "Press " + SharedInput.Shortcut + " to control seat 2. Press again to return. Your devices stay connected to Windows." :
-            "Pick a mouse and keyboard for seat 2. To undo Pause on close, choose Release devices in the tray.";
-        takeover.Enabled=!sharedInput.Checked && !done;
-        takeoverHint.Text=sharedInput.Checked ? "Already available with main controls. Turn off the option above to use a dedicated USB pair as well." :
+            "Choose Find next to each device, then move the second mouse or press a key on the second keyboard.";
+        takeover.Enabled=!sharedInput.Checked && !done && !inspecting;
+        takeoverHint.Text=sharedInput.Checked ? "You already control both seats. Turn off the first option to add a USB pair." :
             "Press " + SharedInput.Shortcut + " to take over from the dedicated devices. Press again to give control back.";
         if (sharedInput.Checked && wanted!=null) { wanted.Text="Select Find"; wanted=null; }
     }
 
+    void SystemPage()
+    {
+        ToggleRow(lowCpu,"Reduce RDP CPU usage","Slow the extra RDP stream and keep your chosen display refresh rate.",84);
+        lowCpu.Checked=profile.reduceCpu;
+        Line(175);
+        ToggleRow(autoService,"Start service with Windows","Start the service at boot and show the tray icon when you sign in. Seat 2 stays closed until you open it.",200);
+        autoService.Checked=!Setup.Preview && Setup.AutoStart;
+        Line(295);
+        Caption("Service controls",LeftEdge,320,552,32,Ink.Heading,Ink.Text);
+        Caption("Close seat 2 before stopping the service. This returns paused USB devices to the main desktop.",LeftEdge,368,552,50,Ink.Body,Ink.Sub);
+        Caption("Open Second Seat Lab - Control on your desktop and choose Stop service or Start service.",LeftEdge,432,552,50,Ink.Body,Ink.Text);
+    }
 
     void Design()
     {
-        SuspendLayout(); table.SuspendLayout();
+        SuspendLayout(); table.SuspendLayout(); Ink.StyleTips(tip);
         Text = "Second Seat Lab"; Font = Ink.Body; ForeColor = Ink.Text; BackColor = Ink.Paper;
         FormBorderStyle = FormBorderStyle.None; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         AutoScaleDimensions = new SizeF(96,96); AutoScaleMode = AutoScaleMode.Dpi;
@@ -580,61 +682,24 @@ partial class SetupForm
         Put(preview, 0,0,Rail,FormHeight); preview.MouseDown += Drag;
         for(int i=0;i<sections.Length;i++) {
             int index=i;
-            sections[i].SetBounds(20,77+i*51,278,45);
+            sections[i].SetBounds(20,73+i*48,278,43);
             sections[i].Click+=(s,e)=>ShowPage(index);
             preview.Controls.Add(sections[i]);
         }
-        pageTitle = Caption("Display & input", LeftEdge,18,470,46,Ink.Title,Ink.Text);
+        pageTitle = Caption("", LeftEdge,18,470,46,Ink.Title,Ink.Text);
         pageTitle.MouseDown += Drag;
         var min = Put(new SeatButton("", "min", "flat") { AccessibleName = "Minimize", TabStop = false },850,19,34,34);
         var close = Put(new SeatButton("", "close", "flat") { AccessibleName = "Close", TabStop = false },890,19,34,34);
         min.Click += (s,e) => WindowState = FormWindowState.Minimized;
         close.Click += (s,e) => Close();
-        page=0;
-        Field("Monitor", monitor, "monitor", LeftEdge,80,336);
-        Field("Refresh rate", refresh, "speed", 710,80,198);
-        Field("Audio output", sound, "sound", LeftEdge,161,552);
-        identify.SetBounds(30,604,258,44); preview.Controls.Add(identify);
-        identify.Click += (s,e) => Flash(monitor.SelectedItem as Choice);
-        tip.SetToolTip(refresh, "Auto follows Windows. A separate refresh rate is saved for each display.");
-        Line(252);
-        Caption("Input devices",LeftEdge,268,300,32,Ink.Heading,Ink.Text);
-        Caption("Use main mouse and keyboard only",LeftEdge,312,460,24,Ink.Strong,Ink.Text);
-        shareHint=Caption("",LeftEdge,339,476,44,Ink.Small,Ink.Sub);
-        sharedInput.AccessibleName="Use main mouse and keyboard only";
-        Put(sharedInput,856,317,52,32);
-        sharedInput.Checked=profile.shareInput;
-        sharedInput.CheckedChanged+=(s,e)=>AdjustInput();
-        Caption("Dedicated USB",LeftEdge,396,320,25,Ink.Small,Ink.Sub);
-        Caption("Pause on close",778,396,130,25,Ink.Small,Ink.Sub).TextAlign = ContentAlignment.MiddleRight;
-        InputRow(432,"mouse","Mouse",mouse,findMouse,pauseMouse);
-        InputRow(480,"keys","Keyboard",keyboard,findKeyboard,pauseKeyboard);
-        Line(527);
-        Caption("Allow takeover from main controls",LeftEdge,536,480,24,Ink.Strong,Ink.Text);
-        takeoverHint=Caption("",LeftEdge,561,486,44,Ink.Small,Ink.Sub);
-        takeover.AccessibleName="Allow takeover from main controls";
-        Put(takeover,856,550,52,32);
-        takeover.Checked=profile.allowTakeover;
-        AdjustInput();
-        page=1;
-        SessionPage();
-        page=2;
-        ServicesPage();
-        page=3;
-        ToggleRow(lowCpu,"Reduce RDP CPU usage","Slow down the extra RDP video stream. The local display keeps its selected refresh rate.",84);
-        lowCpu.Checked=profile.reduceCpu;
-        Line(160);
-        ToggleRow(autoService,"Start service with Windows","Start the service at boot and show the tray icon when you sign in. The second seat stays closed until you open it.",183);
-        autoService.Checked=!Setup.Preview && Setup.AutoStart;
-        Caption("Choose Stop service in the tray to shut it down. Use the Start Second Seat Lab desktop shortcut to bring it back.",LeftEdge,270,542,54,Ink.Body,Ink.Sub);
-        Line(343);
-        Caption("Windows sign-in",LeftEdge,365,300,32,Ink.Heading,Ink.Text);
-        Field("Local account",user,null,LeftEdge,415,267);
-        Field("Password",password,null,641,415,267);
-        about.ForeColor = Ink.Sub; about.Font = Ink.Small; about.UseMnemonic = false; about.AutoEllipsis = true;
-        Put(about,LeftEdge,495,552,42);
+        page=AccountTab; AccountPage();
+        page=DisplayTab; DisplayPage();
+        page=InputTab; InputPage();
+        page=SessionTab; SessionPage();
+        page=ServicesTab; ServicesPage();
+        page=SystemTab; SystemPage();
         page=-1;
-        ShowPage(0);
+        ShowPage(Setup.Preview ? ServicesTab : inspecting || Setup.Installed ? DisplayTab : AccountTab);
         Line(611);
         said.Font = Ink.Small; said.TextAlign = ContentAlignment.MiddleLeft;
         said.AutoEllipsis = true; said.UseMnemonic = false; Put(said,LeftEdge,614,300,64);
@@ -655,7 +720,8 @@ partial class SetupForm
     {
         var screen = monitor.SelectedItem as Choice;
         preview.ShowMode(screen, refresh.SelectedItem as Choice);
-        identify.Enabled = !Setup.Preview && screen != null && Hardware.ScreenOf(screen) != null;
+        displayMode.Text = preview.Mode;
+        identify.Enabled = !Setup.Preview && !inspecting && screen != null && Hardware.ScreenOf(screen) != null;
         tip.SetToolTip(monitor, screen == null ? "Choose a display for the second seat." : screen.Name);
     }
 }

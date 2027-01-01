@@ -46,12 +46,17 @@ try {
     $ty.GetMethod('SaveUserServices',$flags).Invoke($form,@($settings.PSObject.BaseObject))
     if($settings['pauseUserServices'] -or $settings['userServices'].Count -ne 2){throw 'Selection must persist while disabled'}
     $pages=Get-PreviewField 'sections'
-    foreach ($i in 0,1,3,2) {
+    if ($pages.Count -ne 6) {throw 'Expected six separate pages'}
+    foreach ($i in 0,1,2,3,5,4) {
         $pages[$i].PerformClick()
         [Windows.Forms.Application]::DoEvents()
-        if ($title.Text -ne $pages[$i].Text -or $master.Visible -ne ($i -eq 2)){throw "Page $i not isolated"}
-        if($i -ne 2){Save-Preview "page$i"}
-        if($i -eq 0){
+        if ($title.Text -ne $pages[$i].Text -or $master.Visible -ne ($i -eq 4)){throw "Page $i not isolated"}
+        foreach($key in 'user','password','monitor','sound','refresh','sharedInput','onlyApps','pauseUsers','autoService') {
+            $page = @{user=0;password=0;monitor=1;sound=1;refresh=1;sharedInput=2;onlyApps=3;pauseUsers=4;autoService=5}[$key]
+            if ((Get-PreviewField $key).Visible -ne ($page -eq $i)) {throw "Wrong page for $key"}
+        }
+        Save-Preview "page$i"
+        if($i -eq 2){
             $main=Get-PreviewField 'sharedInput'
             $takeover=Get-PreviewField 'takeover'
             if(!$main.Checked -or $takeover.Enabled) {throw 'Expected main controls only'}
@@ -68,5 +73,5 @@ try {
     if ((Get-PreviewField 'password').Enabled -or (Get-PreviewField 'go').Text -ne 'Close preview') {throw 'Expected non-installing preview'}
     (Get-PreviewField 'go').PerformClick()
     if (!$form.IsDisposed){throw 'Preview must close without setup'}
-    'Preview passed. Four pages, opt-in, service mapping, disabled state, close.'
+    'Preview passed. Six pages, opt-in, service mapping, disabled state, close.'
 } finally {$form.Dispose()}

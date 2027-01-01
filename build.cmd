@@ -19,6 +19,7 @@ set opt=/nologo /optimize+ /nowarn:0649 /utf8output /codepage:65001 /platform:x6
 set seat=SeatTray.cs SharedInput.cs SeatApps.cs SeatLab.cs SeatService.cs SeatLink.cs SeatInput.cs SeatDoor.cs SeatPause.cs Session.cs UsbDevice.cs
 %csc% %opt% /out:..\dist\SeatLab.exe %seat% || exit /b 1
 copy /y ..\THIRD-PARTY.txt ..\dist >nul || exit /b 1
+%csc% %opt% /define:CONTROL /main:ControlCenter /r:System.IO.Compression.dll /out:..\dist\SeatLabControl.exe ControlCenter.cs ControlClient.cs SeatSetup.cs SeatDesign.cs %seat% || exit /b 1
 set setup=%opt% /main:Setup /win32manifest:setup.manifest /r:System.IO.Compression.dll SeatSetup.cs SeatDesign.cs %seat%
 %csc% /out:..\dist\Setup.exe %setup% || exit /b 1
 %WINDIR%\System32\tar.exe -a -cf %TEMP%\seatlab-dist.zip -C ..\dist . || exit /b 1
