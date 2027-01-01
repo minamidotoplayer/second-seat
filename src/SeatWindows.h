@@ -55,7 +55,7 @@ inline bool application(HWND w) {
     wchar_t kind[80]{};
     if (!GetClassNameW(w, kind, 80)) return false;
     for (auto shell : {L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd",
-                       L"Windows.UI.Core.CoreWindow", L"XamlExplorerHostIslandWindow", L"#32768", L"SeatView"})
+                       L"Windows.UI.Core.CoreWindow", L"XamlExplorerHostIslandWindow", L"#32768", L"SeatView", L"SeatLabView"})
         if (!wcscmp(kind, shell)) return false;
     DWORD cloaked = 0;
     DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));

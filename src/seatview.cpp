@@ -1,11 +1,12 @@
 #include "seat.h"
 #include "SeatWindows.h"
+#include "SeatMedia.h"
 #include <sddl.h>
 #include <d3dcompiler.h>
 #include <dwmapi.h>
 #include <thread>
 
-constexpr auto Frame = L"Global\\SeatViewFrame", Ready = L"Global\\SeatViewReady", Renewed = L"Global\\SeatViewRenewed";
+constexpr auto Frame = L"Global\\SeatLabViewFrame", Ready = L"Global\\SeatLabViewReady", Renewed = L"Global\\SeatLabViewRenewed";
 constexpr DWORD Access = DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE;
 
 struct AnySeat {
@@ -33,14 +34,31 @@ com_ptr<ID3D11Device> deviceOn(com_ptr<IDXGIAdapter1> const& a) {
 
 void describe(const char* what, com_ptr<IDXGIAdapter1> const& a) { DXGI_ADAPTER_DESC1 d{}; a->GetDesc1(&d); note("%s on %ls luid %lx", what, d.Description, d.AdapterLuid.LowPart); }
 
-struct Desktop { com_ptr<ID3D11Device> dev; com_ptr<IDXGIOutputDuplication> dup; };
+struct Desktop {
+    com_ptr<ID3D11Device> dev;
+    com_ptr<IDXGIOutputDuplication> dup;
+    LUID adapter{};
+};
 
 HRESULT duplicate(Desktop& d) {
-    HRESULT last = DXGI_ERROR_NOT_FOUND; d = {};
+    HRESULT last = DXGI_ERROR_NOT_FOUND;
+    d.dup = nullptr;
     eachAdapter([&](com_ptr<IDXGIAdapter1> const& a) {
         com_ptr<IDXGIOutput> o; if (a->EnumOutputs(0, o.put()) != S_OK) return false;
-        auto dev = deviceOn(a); if (FAILED(last = o.as<IDXGIOutput1>()->DuplicateOutput(dev.get(), d.dup.put()))) return false;
-        d.dev = dev; describe("desktop", a); return true;
+        // The RDP desktop can still be initializing. Keep its D3D device
+        // across retries while the same adapter is healthy.
+        DXGI_ADAPTER_DESC1 desc{}; winrt::check_hresult(a->GetDesc1(&desc));
+        if (!d.dev || memcmp(&d.adapter, &desc.AdapterLuid, sizeof(LUID)) || FAILED(d.dev->GetDeviceRemovedReason())) {
+            d.dev = deviceOn(a);
+            d.adapter = desc.AdapterLuid;
+        }
+        last = o.as<IDXGIOutput1>()->DuplicateOutput(d.dev.get(), d.dup.put());
+        if (FAILED(last)) {
+            d.dup = nullptr;
+            if (last == E_INVALIDARG || last == DXGI_ERROR_INVALID_CALL) d.dev = nullptr;
+            return false;
+        }
+        describe("desktop", a); return true;
     });
     return d.dup ? S_OK : last;
 }
@@ -76,7 +94,7 @@ class Pointer {
 
 public:
     Pointer(com_ptr<ID3D11Device> const& d, com_ptr<ID3D11DeviceContext> const& c) : dev(d), ctx(c) {
-        auto v = compile("vs", "vs_4_0"), p = compile("ps", "ps_4_0");
+        static const auto v = compile("vs", "vs_4_0"), p = compile("ps", "ps_4_0");
         winrt::check_hresult(dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, vs.put())); winrt::check_hresult(dev->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, ps.put()));
         D3D11_BUFFER_DESC bd{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER}; winrt::check_hresult(dev->CreateBuffer(&bd, nullptr, box.put()));
         D3D11_BLEND_DESC b{}; b.RenderTarget[0] = {TRUE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
@@ -88,6 +106,10 @@ public:
         if (!info.PointerShapeBufferSize) return;
         std::vector<BYTE> raw(info.PointerShapeBufferSize); UINT need; DXGI_OUTDUPL_POINTER_SHAPE_INFO i{};
         winrt::check_hresult(dup->GetFramePointerShape((UINT)raw.size(), raw.data(), &need, &i)); reshape(raw, i); note("pointer %dx%d type %u", w, h, i.Type);
+    }
+
+    SeatMedia::Area bounds(unsigned width, unsigned height) const {
+        return visible && shape ? SeatMedia::clip(at.x, at.y, w, h, width, height) : SeatMedia::Area{};
     }
 
     void draw(ID3D11RenderTargetView* to, float width, float height) {
@@ -118,27 +140,79 @@ void send(ULONGLONG end, int hz) {
         D3D11_TEXTURE2D_DESC td{}; td.Width = od.ModeDesc.Width; td.Height = od.ModeDesc.Height; td.MipLevels = td.ArraySize = td.SampleDesc.Count = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE; td.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
         com_ptr<ID3D11Texture2D> shared; winrt::check_hresult(desk.dev->CreateTexture2D(&td, nullptr, shared.put())); auto key = shared.as<IDXGIKeyedMutex>();
-        auto plain = td; plain.MiscFlags = 0; com_ptr<ID3D11Texture2D> clean; winrt::check_hresult(desk.dev->CreateTexture2D(&plain, nullptr, clean.put()));
         com_ptr<ID3D11RenderTargetView> target; winrt::check_hresult(desk.dev->CreateRenderTargetView(shared.get(), nullptr, target.put())); Pointer pointer(desk.dev, ctx);
         winrt::handle name; winrt::check_hresult(shared.as<IDXGIResource1>()->CreateSharedHandle(&owner.sa, Access, Frame, name.put()));
         SetEvent(renewed.get()); note("sharing %ux%u format %d", td.Width, td.Height, od.ModeDesc.Format);
 
-        bool stale = false; UINT32 published = ticks() - interval;
-        auto publish = [&] {
+        // Keep only the pixels covered by the hardware cursor. A new desktop
+        // replaces the entire previous image, including the previous cursor.
+        SeatMedia::Area previous{};
+        com_ptr<ID3D11Texture2D> patch, pending;
+        UINT patchWidth = 0, patchHeight = 0;
+        auto texture = [&](UINT width, UINT height) {
+            auto desc = td;
+            desc.Width = width; desc.Height = height; desc.MiscFlags = 0; desc.BindFlags = 0;
+            com_ptr<ID3D11Texture2D> result;
+            winrt::check_hresult(desk.dev->CreateTexture2D(&desc, nullptr, result.put()));
+            return result;
+        };
+        bool stale = false, initialized = false;
+        UINT32 published = ticks() - interval;
+        auto publish = [&](ID3D11Texture2D* fresh) {
             published = ticks(); stale = false;
-            if (key->AcquireSync(0, 8) != S_OK) { meter.skipped++; return; }
-            ctx->CopyResource(shared.get(), clean.get()); pointer.draw(target.get(), (float)td.Width, (float)td.Height); key->ReleaseSync(0); ctx->Flush(); SetEvent(ready.get()); meter.moved++;
+            auto desktop = fresh ? fresh : pending.get();
+            if (!desktop && !initialized) return;
+            auto p = SeatMedia::plan(desktop != nullptr, previous, pointer.bounds(td.Width, td.Height));
+            if (!p.replace && !p.restore.w && !p.save.w) return;
+
+            // Allocate any larger patch outside the lock. The old one may
+            // still be needed to restore pixels under the previous shape.
+            com_ptr<ID3D11Texture2D> larger;
+            if (p.save.w > patchWidth || p.save.h > patchHeight)
+                larger = texture(std::max(64u, p.save.w), std::max(64u, p.save.h));
+
+            const auto got = key->AcquireSync(0, 8);
+            if (got == WAIT_TIMEOUT) {
+                // A last desktop update must survive a busy viewer, even if
+                // the desktop becomes idle before we can publish it.
+                if (fresh) {
+                    if (!pending) pending = texture(td.Width, td.Height);
+                    ctx->CopyResource(pending.get(), fresh);
+                }
+                stale = true; meter.skipped++; return;
+            }
+            if (got != S_OK) winrt::throw_hresult(FAILED(got) ? got : DXGI_ERROR_ACCESS_LOST);
+            if (p.replace) ctx->CopyResource(shared.get(), desktop);
+            if (p.restore.w) {
+                auto r = p.restore;
+                D3D11_BOX src{0, 0, 0, r.w, r.h, 1};
+                ctx->CopySubresourceRegion(shared.get(), 0, r.x, r.y, 0, patch.get(), 0, &src);
+            }
+            if (p.save.w) {
+                auto r = p.save;
+                if (larger) {
+                    patch = std::move(larger);
+                    patchWidth = std::max(64u, r.w); patchHeight = std::max(64u, r.h);
+                }
+                D3D11_BOX src{r.x, r.y, 0, r.x + r.w, r.y + r.h, 1};
+                ctx->CopySubresourceRegion(patch.get(), 0, 0, 0, 0, shared.get(), 0, &src);
+                pointer.draw(target.get(), (float)td.Width, (float)td.Height);
+            }
+            winrt::check_hresult(key->ReleaseSync(0));
+            ctx->Flush(); SetEvent(ready.get()); meter.moved++;
+            previous = p.save; initialized = true; pending = nullptr;
         };
         while (GetTickCount64() < end) {
             meter.tick(); DXGI_OUTDUPL_FRAME_INFO info{}; com_ptr<IDXGIResource> frame;
             hr = desk.dup->AcquireNextFrame(stale ? cursorWait(ticks() - published, interval) : 200, &info, frame.put());
-            if (hr == DXGI_ERROR_WAIT_TIMEOUT) { if (stale) publish(); continue; }
+            if (hr == DXGI_ERROR_WAIT_TIMEOUT) { if (stale) publish(nullptr); continue; }
             winrt::check_hresult(hr);
-            pointer.follow(desk.dup.get(), info); bool drawn = info.LastPresentTime.QuadPart != 0;
-            if (drawn) ctx->CopyResource(clean.get(), frame.as<ID3D11Texture2D>().get());
-            desk.dup->ReleaseFrame();
-            stale |= info.LastMouseUpdateTime.QuadPart != 0;
-            if (drawn || (stale && ticks() - published >= interval)) publish();
+            pointer.follow(desk.dup.get(), info);
+            stale |= info.LastMouseUpdateTime.QuadPart != 0 || info.PointerShapeBufferSize != 0;
+            if (info.LastPresentTime.QuadPart || !initialized)
+                publish(frame.as<ID3D11Texture2D>().get());
+            else if (stale && ticks() - published >= interval) publish(nullptr);
+            winrt::check_hresult(desk.dup->ReleaseFrame());
         }
     } catch (winrt::hresult_error const& e) { note("desktop lost %08lx, starting over", (long)e.code()); Sleep(200); }
 }
@@ -326,8 +400,8 @@ public:
 void show(ULONGLONG end, const wchar_t* wanted) {
     auto screen = screenFor(wanted); auto name = screen.c_str();
     RECT r = monitor(name); ULONGLONG placed = 0; if (IsRectEmpty(&r)) { note("error: no monitor %ls", name); return; }
-    WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.lpszClassName = L"SeatView"; RegisterClassW(&wc);
-    HWND w = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"SeatView", L"Seat view", WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, nullptr, nullptr);
+    WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.lpszClassName = L"SeatLabView"; RegisterClassW(&wc);
+    HWND w = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"SeatLabView", L"Seat Lab view", WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, nullptr, nullptr);
     BOOL stay = TRUE; DwmSetWindowAttribute(w, DWMWA_EXCLUDED_FROM_PEEK, &stay, sizeof stay);
     ShowWindow(w, SW_SHOWNOACTIVATE); Uncovered uncovered(w);
     AnySeat owner; auto ready = signal(Ready, owner), renewed = signal(Renewed, owner); HANDLE wait[] = {renewed.get(), ready.get()}; Meter meter{"shown"}; Herd herd;
@@ -337,7 +411,19 @@ void show(ULONGLONG end, const wchar_t* wanted) {
             auto d = deviceOn(a); if (FAILED(d.as<ID3D11Device1>()->OpenSharedResourceByName(Frame, Access, IID_PPV_ARGS(shared.put())))) return false;
             dev = d; describe("view", a); return true;
         };
-        while (!eachAdapter(attach) && GetTickCount64() < end) { pump(); herd(r); uncovered.check(r, GetTickCount64()); Sleep(100); }
+        // A sender signals Renewed immediately after naming its texture.
+        // Consume an existing signal before opening it so the first frame
+        // doesn't force a second swap chain. Retry on missing signals too.
+        WaitForSingleObject(renewed.get(), 0);
+        ULONGLONG nextAttempt = 0;
+        while (GetTickCount64() < end) {
+            if (GetTickCount64() >= nextAttempt) {
+                if (eachAdapter(attach)) break;
+                nextAttempt = GetTickCount64() + 1500;
+            }
+            if (MsgWaitForMultipleObjects(1, wait, FALSE, 50, QS_ALLINPUT) == WAIT_OBJECT_0) nextAttempt = 0;
+            pump(); herd(r); uncovered.check(r, GetTickCount64());
+        }
         if (!shared) return;
         auto key = shared.as<IDXGIKeyedMutex>(); com_ptr<ID3D11DeviceContext> ctx; dev->GetImmediateContext(ctx.put());
         D3D11_TEXTURE2D_DESC td{}; shared->GetDesc(&td); note("showing %ux%u at %ld,%ld", td.Width, td.Height, r.left, r.top);
@@ -345,8 +431,11 @@ void show(ULONGLONG end, const wchar_t* wanted) {
         com_ptr<IDXGIAdapter> ad; dev.as<IDXGIDevice>()->GetAdapter(ad.put()); com_ptr<IDXGIFactory2> f; winrt::check_hresult(ad->GetParent(IID_PPV_ARGS(f.put())));
         DXGI_SWAP_CHAIN_DESC1 d{}; d.Width = td.Width; d.Height = td.Height; d.Format = td.Format; d.SampleDesc.Count = 1; d.BufferCount = 3; d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         com_ptr<IDXGISwapChain1> sc; winrt::check_hresult(f->CreateSwapChainForHwnd(dev.get(), w, &d, nullptr, nullptr, sc.put()));
+        // D3D11 rotates the buffers behind the buffer-zero interface.
+        com_ptr<ID3D11Texture2D> bb; winrt::check_hresult(sc->GetBuffer(0, IID_PPV_ARGS(bb.put())));
         dev.as<IDXGIDevice1>()->SetMaximumFrameLatency(1);
         SetEvent(ready.get());
+        bool retry = false;
         while (GetTickCount64() < end) {
             DWORD what = MsgWaitForMultipleObjects(2, wait, FALSE, 50, QS_ALLINPUT); pump(); herd(r); meter.tick();
             auto tick = GetTickCount64();
@@ -356,12 +445,12 @@ void show(ULONGLONG end, const wchar_t* wanted) {
             }
             uncovered.check(r, tick);
             if (what == WAIT_OBJECT_0) break;
-            if (what != WAIT_OBJECT_0 + 1) continue;
+            if (what != WAIT_OBJECT_0 + 1 && !(retry && what == WAIT_TIMEOUT)) continue;
             HRESULT got = key->AcquireSync(0, 8);
-            if (got == WAIT_TIMEOUT) { meter.skipped++; continue; }
+            if (got == WAIT_TIMEOUT) { retry = true; meter.skipped++; continue; }
             if (got != S_OK) break;
-            com_ptr<ID3D11Texture2D> bb; winrt::check_hresult(sc->GetBuffer(0, IID_PPV_ARGS(bb.put())));
-            ctx->CopyResource(bb.get(), shared.get()); key->ReleaseSync(0);
+            retry = false;
+            ctx->CopyResource(bb.get(), shared.get()); winrt::check_hresult(key->ReleaseSync(0));
             winrt::check_hresult(sc->Present(0, 0)); meter.moved++;
         }
         ctx->ClearState(); ctx->Flush();

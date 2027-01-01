@@ -1,4 +1,5 @@
 #include "seat.h"
+#include "SeatMedia.h"
 #include <initguid.h>
 #include <audioclient.h>
 #include <avrt.h>
@@ -6,13 +7,13 @@
 #include <mmdeviceapi.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <sddl.h>
-#include <atomic>
 #include <cmath>
-#include <deque>
 #include <thread>
 
-constexpr auto Pipe = L"\\\\.\\pipe\\SeatSound";
-constexpr DWORD Rate = 48000, Ways = 2, Block = Ways * sizeof(float), Ms = Rate / 1000, Convert = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+constexpr auto Pipe = L"\\\\.\\pipe\\SeatLabSound";
+using SeatMedia::Queue;
+constexpr DWORD Rate = SeatMedia::Rate, Ways = SeatMedia::Ways, Block = Ways * sizeof(float), Ms = SeatMedia::Ms,
+    Convert = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
 static WAVEFORMATEX shape{WAVE_FORMAT_IEEE_FLOAT, Ways, Rate, Rate * Block, Block, 32, 0};
 
 struct Urgent {
@@ -53,29 +54,39 @@ struct Knob {
     float turn() { if (!outside) return 1; BOOL mute = FALSE; float db = 0; volume->GetMute(&mute); volume->GetMasterVolumeLevel(&db); return now = mute ? 0 : std::pow(10.0f, db / 20); }
 };
 
-static bool tell(HANDLE pipe, const float* sound, UINT32 frames) {
-    DWORD done; if (!WriteFile(pipe, &frames, sizeof frames, &done, nullptr)) return false;
-    return !frames || WriteFile(pipe, sound, frames * Block, &done, nullptr);
+static bool tell(HANDLE pipe, const SeatMedia::AudioPacket& packet) {
+    DWORD done;
+    return WriteFile(pipe, packet.data(), packet.bytes(), &done, nullptr) && done == packet.bytes();
 }
 
 void hear(ULONGLONG end, const wchar_t* from) {
-    Urgent urgent; constexpr ULONGLONG Quiet = 40;
+    Urgent urgent;
     while (GetTickCount64() < end) try {
         winrt::file_handle pipe{CreateFileW(Pipe, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr)};
         Line line; if (!pipe || !tune(line, from, AUDCLNT_STREAMFLAGS_LOOPBACK, 0)) { Sleep(200); continue; }
         auto ear = winrt::capture<IAudioCaptureClient>(line.client, &IAudioClient::GetService); Knob knob(line.device.get()); winrt::check_hresult(line.client->Start()); note("hearing %ls", line.id.c_str());
 
-        std::vector<float> loud; bool sounding = false; ULONGLONG last = 0, looked = GetTickCount64(); float gain = knob.turn(); UINT32 packets = 0, longest = 0, frames = 0;
+        SeatMedia::AudioPacket packet; bool sounding = false; ULONGLONG last = 0, looked = GetTickCount64(); float gain = knob.turn(); UINT32 packets = 0, longest = 0, frames = 0;
         for (bool heard = true; heard && GetTickCount64() < end;) {
-            WaitForSingleObject(line.beat.get(), 10); UINT32 n; BYTE* data; DWORD flags;
+            const auto now = GetTickCount64();
+            const auto due = SeatMedia::captureWait(sounding, last, looked, now);
+            const auto timeout = now >= end ? 0u : (DWORD)std::min<ULONGLONG>(due, end - now);
+            if (WaitForSingleObject(line.beat.get(), timeout) == WAIT_FAILED) winrt::throw_last_error();
+            UINT32 n; BYTE* data; DWORD flags;
             while (winrt::check_hresult(ear->GetNextPacketSize(&n)), n) {
                 winrt::check_hresult(ear->GetBuffer(&data, &n, &flags, nullptr, nullptr)); ULONGLONG t = GetTickCount64(); if (sounding) longest = std::max(longest, (UINT32)(t - last)); last = t;
-                if (flags & AUDCLNT_BUFFERFLAGS_SILENT) loud.assign(n * Ways, 0.0f);
-                else loud.assign((float*)data, (float*)data + n * Ways);
-                winrt::check_hresult(ear->ReleaseBuffer(n)); if (gain != 1.0f) for (auto& s : loud) s *= gain;
-                heard = tell(pipe.get(), loud.data(), n); sounding = true; packets++; frames += n;
+                packet.set(n, flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : (const float*)data);
+                winrt::check_hresult(ear->ReleaseBuffer(n));
+                packet.scale(gain);
+                if (!(heard = tell(pipe.get(), packet))) break;
+                sounding = true; packets++; frames += n;
             }
-            ULONGLONG t = GetTickCount64(); if (sounding && t - last > Quiet) { sounding = false; heard = tell(pipe.get(), nullptr, 0); }
+            if (!heard) break;
+            ULONGLONG t = GetTickCount64();
+            if (sounding && t - last > SeatMedia::Quiet) {
+                packet.set(0, nullptr);
+                sounding = false; heard = tell(pipe.get(), packet);
+            }
             if (t - looked < 1000) continue;
             gain = knob.turn(); static int turn; if (++turn % 10 == 0 && packets) { note("heard %u ms in %u pieces, longest wait %u ms, volume %.2f", frames / Ms, packets, longest, gain); packets = longest = frames = 0; }
             looked = t; auto usual = output(from); if (usual && idOf(usual.get()) != line.id) break;
@@ -83,38 +94,6 @@ void hear(ULONGLONG end, const wchar_t* from) {
         note("stopped hearing");
     } catch (winrt::hresult_error const& e) { note("ear lost %08lx, starting over", (long)e.code()); Sleep(200); }
 }
-
-// The queue between `hear` and the headphones. Keeps the smallest reserve without gaps: every real gap makes it larger.
-class Queue {
-    std::mutex door; std::deque<float> sound; bool playing = false, starved = false; int spare = 12 * Ms, lowest = INT_MAX, beats = 0, step = 0; static constexpr int Most = 40 * Ms;
-    int have() const { return (int)(sound.size() / Ways); }
-    void drop(int frames) { sound.erase(sound.begin(), sound.begin() + (size_t)frames * Ways); }
-
-public:
-    std::atomic<int> gaps{0}, jumps{0}, trims{0};
-
-    void put(const float* s, UINT32 frames) { std::lock_guard<std::mutex> in(door); if (starved && !playing) { spare = std::min(Most, spare + 3 * (int)Ms); gaps++; } starved = false; sound.insert(sound.end(), s, s + (size_t)frames * Ways); }
-    void rest() { std::lock_guard<std::mutex> in(door); starved = false; }
-    int cushion() { std::lock_guard<std::mutex> in(door); return spare / (int)Ms; }
-
-    void take(float* out, int need) {
-        std::lock_guard<std::mutex> in(door); int got = 0;
-        if (!playing && have() >= need + spare) { playing = true; lowest = INT_MAX; beats = step = 0; int extra = have() - need - spare; if (extra > 0) drop(extra); }
-        if (playing) {
-            if (have() - need > spare + 60 * (int)Ms) { drop(have() - need - spare); jumps++; }
-            if (have() <= need) {
-                got = have(); std::copy(sound.begin(), sound.end(), out); sound.clear(); playing = false; starved = true;
-                for (int i = 0, fade = std::min(got, (int)Ms); i < fade; i++) for (int w = 0; w < (int)Ways; w++) out[(got - 1 - i) * Ways + w] *= (float)i / fade;
-            } else {
-                int use = need + step; got = need;
-                for (int i = 0; i < need; i++) for (int w = 0; w < (int)Ways; w++) { float a = sound[(size_t)i * Ways + w], part = (float)(i + 1) / need, b = step ? sound[(size_t)std::max(0, i + step) * Ways + w] : a; out[i * Ways + w] = a + (b - a) * part; }
-                drop(use); if (step) trims++;
-                lowest = std::min(lowest, have()); if (++beats == 100) { step = lowest > spare + 2 * (int)Ms ? 1 : lowest < spare / 2 ? -1 : 0; beats = 0; lowest = INT_MAX; }
-            }
-        }
-        std::fill(out + got * Ways, out + need * Ways, 0.0f);
-    }
-};
 
 static void listen(Queue& queue, ULONGLONG end) {
     Urgent urgent; SECURITY_ATTRIBUTES sa{sizeof(sa)}; winrt::check_bool(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;OW)(A;;GRGW;;;IU)", SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr));
@@ -125,7 +104,7 @@ static void listen(Queue& queue, ULONGLONG end) {
     while (GetTickCount64() < end) {
         if (!ConnectNamedPipe(pipe.get(), nullptr) && GetLastError() != ERROR_PIPE_CONNECTED) { Sleep(100); continue; }
         note("connected"); UINT32 frames;
-        while (read(&frames, sizeof frames) && frames <= Rate) { if (!frames) { queue.rest(); continue; } piece.resize((size_t)frames * Ways); if (!read(piece.data(), frames * Block)) break; queue.put(piece.data(), frames); }
+        while (read(&frames, sizeof frames) && frames <= Rate) { if (!frames) { queue.rest(); continue; } piece.resize((size_t)frames * Ways); if (!read(piece.data(), frames * Block)) break; queue.put(piece.data(), (int)frames); }
         queue.rest(); DisconnectNamedPipe(pipe.get()); note("disconnected");
     }
 }
