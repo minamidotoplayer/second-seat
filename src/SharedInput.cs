@@ -57,8 +57,8 @@ sealed class SharedInput : Form
     [DllImport("user32")] static extern bool SetProcessDpiAwarenessContext(IntPtr dpi);
 
     public const string Shortcut = "Ctrl + Alt + F10";
-    const string Title = "Second Seat input";
-    static volatile SharedInput current;
+    const string Title = "Second Seat Lab input";
+    static SharedInput current;
     readonly Label caption = new Label { Dock=DockStyle.Fill, TextAlign=ContentAlignment.MiddleCenter };
     readonly System.Windows.Forms.Timer timeout = new System.Windows.Forms.Timer { Interval=6000 };
     // Hand the tray's foreground permission only to our installed input process.
@@ -80,22 +80,37 @@ sealed class SharedInput : Form
     bool active, registered;
     public static void Start()
     {
-        if (current != null) return;
+        if (Volatile.Read(ref current) != null) return;
         var thread = new Thread(() => {
             SetProcessDpiAwarenessContext((IntPtr)(-4));
             using (var form = new SharedInput()) {
                 form.registered = RegisterHotKey(form.Handle, 1, 0x4003, (uint)Keys.F10);
-                current = form;
-                if (!form.registered) MessageBox.Show(Shortcut + " is in use. Use Switch input in the Second Seat tray menu.", "Second Seat");
+                Volatile.Write(ref current,form);
+                if (!form.registered) MessageBox.Show(Shortcut + " is in use. Choose Control seat 2 in the Lab tray menu. Alt + Tab returns control.", "Second Seat Lab");
                 Application.Run();
             }
         }) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
         thread.SetApartmentState(ApartmentState.STA); thread.Start();
     }
+    // The link process is exiting. Marshal cleanup to the input thread so
+    // raw input, clipping and pressed state are released in the right order.
+    public static void Stop()
+    {
+        var form = Interlocked.Exchange(ref current,null);
+        if (form == null || !form.IsHandleCreated) return;
+        try {
+            form.Invoke((Action)(() => {
+                form.Return(false);
+                Application.ExitThread();
+            }));
+        } catch (InvalidOperationException) { } // Already closing.
+    }
+
     public static void Switch()
     {
-        var form = current;
-        if (form != null && form.IsHandleCreated) form.BeginInvoke((Action)form.Toggle);
+        var form = Volatile.Read(ref current);
+        if (form == null || !form.IsHandleCreated) return;
+        try { form.BeginInvoke((Action)form.Toggle); } catch (InvalidOperationException) { }
     }
     SharedInput()
     {
@@ -103,7 +118,7 @@ sealed class SharedInput : Form
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true;
         BackColor = Color.FromArgb(29,35,41); ForeColor = Color.White;
         Font = new Font("Segoe UI Semibold", 10);
-        ClientSize = new Size(352,36);
+        ClientSize = new Size(425,38);
         caption.ForeColor=ForeColor; Controls.Add(caption);
         caption.Click+=(s,e)=>{ if (!active && GetForegroundWindow()==Handle) Take(); };
         timeout.Tick+=(s,e)=>{ timeout.Stop(); if (!active) Hide(); };
@@ -119,6 +134,7 @@ sealed class SharedInput : Form
     void Toggle()
     {
         if (active) { Return(true); return; }
+        if (Visible) { timeout.Stop(); Hide(); return; }
         previous = GetForegroundWindow(); home = Cursor.Position;
         var area = Screen.PrimaryScreen.WorkingArea;
         Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 8);
@@ -130,12 +146,15 @@ sealed class SharedInput : Form
     }
     void Take()
     {
+        if (active || GetForegroundWindow()!=Handle) return;
         timeout.Stop();
         if (!MouseOnly(true)) { Hide(); return; }
-        caption.Text="Controlling seat 2     /     " + Shortcut + " to return";
+        caption.Text="Controlling seat 2     /     " + (registered ? Shortcut : "Alt + Tab") + " to return";
         caption.Cursor=Cursors.Default;
         var box = new Box { Left = Left + 1, Right = Left + 2, Top = Top + 1, Bottom = Top + 2 };
         if (!ClipCursor(ref box)) { MouseOnly(false); Hide(); return; }
+        // Only mute dedicated input after the user actually has control.
+        SeatInput.SetTakeover(true);
         active = true;
         Cursor.Hide();
     }
@@ -144,14 +163,15 @@ sealed class SharedInput : Form
         if (!active) return;
         active = false;
         Unclip(IntPtr.Zero); MouseOnly(false); Cursor.Show(); Cursor.Position = home;
-        pressed.Release();
+        try { pressed.Release(); }
+        finally { SeatInput.SetTakeover(false); }
         if (restore && previous != IntPtr.Zero) SetForegroundWindow(previous);
         Hide();
     }
     protected override void OnDeactivate(EventArgs e) { Return(false); base.OnDeactivate(e); }
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Return(true); }
+        if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; if (active) Return(true); else Hide(); }
         base.OnFormClosing(e);
     }
     protected override void OnHandleDestroyed(EventArgs e)

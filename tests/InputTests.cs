@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 // Run tests\input.cmd without installing the service or connecting a keyboard.
 static class InputTests
@@ -87,9 +88,163 @@ static class InputTests
             throw new Exception("Short read left stale Y data.");
     }
 
+    static void CheckBits()
+    {
+        var random = new Random(23);
+        var report = new byte[11];
+        int checkedFields=0;
+        for (int n=0;n<3;n++) {
+            random.NextBytes(report);
+            for (int limit=0;limit<=report.Length;++limit)
+            for (int bit=0;bit<=report.Length*8;++bit)
+            for (int size=1;size<=32;++size)
+            foreach (bool signed in new[]{false,true}) {
+                int expected=0;
+                for (int k=0;k<size && bit+k<limit*8;++k)
+                    expected |= ((report[(bit+k)/8] >> ((bit+k)&7))&1) << k;
+                if (signed) expected = (expected << (32-size)) >> (32-size);
+                if(Layout.Read(report,limit,bit,size,signed)!=expected)
+                    throw new Exception("Signed, unaligned or truncated HID field mismatch.");
+                checkedFields++;
+            }
+        }
+        Console.WriteLine("Compared {0} field values with the bit reader.",checkedFields);
+    }
+
+    static Pipe Keyboard()
+    {
+        return new Pipe { Endpoint=0x81, Layout = new Layout(new byte[] {
+            5,7, 9,0xe1, 0x19,4, 0x29,5, 0x75,1, 0x95,3, 0x81,2 // Shift, A, B
+        }) };
+    }
+
+    static Pipe Mouse()
+    {
+        return new Pipe { Endpoint=0x82, Layout = new Layout(new byte[] {
+            5,9, 0x19,1, 0x29,8, 0x75,1, 0x95,8, 0x81,2,
+            5,1, 9,0x30, 9,0x31, 9,0x38, 0x15,0x81, 0x75,8, 0x95,3, 0x81,6
+        }) };
+    }
+
+    static void Expect(List<string> events, params string[] expected)
+    {
+        if (!events.OrderBy(e=>e).SequenceEqual(expected.OrderBy(e=>e)))
+            throw new Exception("Dedicated input expected [" + string.Join(", ",expected) +
+                "], got [" + string.Join(", ",events) + "]");
+        events.Clear();
+    }
+
+    static void Takeover()
+    {
+        // No real USB, RDP or desktop calls. Simulate two independent readers.
+        var events = new List<string>();
+        Func<int,int,int,int> key = (k,d,r) => { events.Add("key "+k+" "+d+" "+r); return 1; };
+        Func<int,int,int,int> mouse = (f,x,y) => { events.Add("mouse "+f+" "+x+" "+y); return 1; };
+        Func<int,int> wheel = f => { events.Add("wheel "+f); return 1; };
+        var left = new SeatInput(key,mouse,wheel);
+        var right = new SeatInput(key,mouse,wheel);
+        var keys = Keyboard(); var pointer = Mouse();
+        left.Attach(new List<Pipe>{keys}); right.Attach(new List<Pipe>{pointer});
+        try {
+            left.Apply(keys,new byte[]{3},1);
+            right.Apply(pointer,new byte[]{1,0,0,0},4);
+            Expect(events,"key 42 1 0","key 30 1 0","mouse 36864 0 0");
+            SeatInput.SetTakeover(true);
+            SeatInput.SetTakeover(true);
+            left.Repeat(null); // A queued callback must not reassert A.
+            Expect(events,"key 42 0 0","key 30 0 0","mouse 4096 0 0");
+            left.Apply(keys,new byte[]{7},1);
+            right.Apply(pointer,new byte[]{3,12,4,1},4);
+            SeatInput.SetTakeover(false);
+            left.Apply(keys,new byte[]{7},1);
+            right.Apply(pointer,new byte[]{3,0,0,0},4);
+            left.Apply(keys,new byte[]{0},1);
+            right.Apply(pointer,new byte[]{0,0,0,0},4);
+            Expect(events);
+            left.Apply(keys,new byte[]{4},1);
+            left.Repeat(null); // A stale timer must not repeat the new key early.
+            right.Apply(pointer,new byte[]{2,7,3,1},4);
+            Expect(events,"key 48 1 0","mouse 40960 0 0","mouse 2048 7 3","wheel 632");
+            right.Detach();
+            SeatInput.SetTakeover(true);
+            left.Detach();
+            Expect(events,"mouse 8192 0 0","key 48 0 0");
+            var old = keys;
+            keys = Keyboard(); left.Attach(new List<Pipe>{keys});
+            left.Apply(old,new byte[]{3},1); // A retired reader finishes late.
+            left.Apply(keys,new byte[]{6},1);
+            left.Detach();
+            SeatInput.SetTakeover(false);
+            keys = Keyboard(); left.Attach(new List<Pipe>{keys});
+            left.Apply(keys,new byte[]{6},1);
+            left.Apply(keys,new byte[]{0},1);
+            Expect(events);
+            left.Apply(keys,new byte[]{2},1);
+            left.Detach();
+            left.Repeat(null);
+            Expect(events,"key 30 1 0","key 30 0 0");
+        } finally {
+            left.Detach(); right.Detach(); SeatInput.SetTakeover(false);
+        }
+        Console.WriteLine("Dedicated input handoff and reconnect passed.");
+    }
+
+    static void ConcurrentTakeover()
+    {
+        int downs=0, ups=0, moves=0;
+        Func<int,int,int,int> mouse = (f,x,y) => {
+            if (f==0x800) ++moves;
+            else if ((f & 0x8000)!=0) ++downs;
+            else ++ups;
+            return 1;
+        };
+        var a = new SeatInput(null,mouse,null);
+        var b = new SeatInput(null,mouse,null);
+        var first=Mouse(); var second=Mouse();
+        a.Attach(new List<Pipe>{first}); b.Attach(new List<Pipe>{second});
+        var held=new byte[]{1,1,0,0};
+        var clear=new byte[4];
+        try {
+            // Both interfaces report the same button. Lifting one must not
+            // release the other, and takeover must produce exactly one up.
+            a.Apply(first,held,4); b.Apply(second,held,4);
+            a.Apply(first,clear,4);
+            if (downs!=1 || ups!=0) throw new Exception("Duplicate button ownership.");
+            SeatInput.SetTakeover(true);
+            if (ups!=1) throw new Exception("Missing button release.");
+            SeatInput.SetTakeover(false);
+            using (var send = new AutoResetEvent(false))
+            using (var done = new AutoResetEvent(false)) {
+                var reader = new Thread(() => {
+                    for (int i=0;i<100;++i) {
+                        if (!send.WaitOne(3000)) return;
+                        for (int j=0;j<20;++j) a.Apply(first,held,4);
+                        done.Set();
+                    }
+                }) { IsBackground=true };
+                reader.Start();
+                for (int i=0;i<100;++i) {
+                    a.Apply(first,clear,4);
+                    send.Set();
+                    SeatInput.SetTakeover(true);
+                    int atSwitch=moves;
+                    if (!done.WaitOne(3000) || moves!=atSwitch || downs!=ups)
+                        throw new Exception("Dedicated event leaked across handoff.");
+                    SeatInput.SetTakeover(false);
+                    a.Apply(first,held,4);
+                    if (downs!=ups || moves!=atSwitch+1) throw new Exception("Replayed held button.");
+                }
+                if (!reader.Join(3000)) throw new Exception("Reader blocked.");
+            }
+        } finally {
+            a.Detach(); b.Detach(); SeatInput.SetTakeover(false);
+        }
+        Console.WriteLine("Concurrent USB report simulation passed (100 switches).");
+    }
+
     static int Main()
     {
-        try { AlloyFps(); OtherLayouts(); Console.WriteLine("HID input tests passed."); return 0; }
+        try { AlloyFps(); OtherLayouts(); CheckBits(); Takeover(); ConcurrentTakeover(); Console.WriteLine("HID input tests passed."); return 0; }
         catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
     }
 }

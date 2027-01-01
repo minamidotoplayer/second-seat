@@ -32,15 +32,30 @@ static class SeatLink
 
         Presence.Watch(); Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.High;
         var seat = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(order); var size = ((string)seat["size"]).Split('x').Select(int.Parse).ToArray();
+        var existing = Child();
+        if (existing.HasValue && existing.Value != 0 && existing.Value != Convert.ToUInt32(seat["reconnect"])) {
+            to.WriteLine("error Another child session is already open.");
+            return;
+        }
         const int NobodyListens = 0x2000c; int why; var patience = Stopwatch.StartNew(); // TermService is "running" a few seconds before it starts to listen
         LinkPace((bool)seat["reduceCpu"] ? 1 : 0);
         do { why = LinkOpen(Path.Combine(logs, "link.log"), (string)seat["user"], (string)seat["password"], size[0], size[1], Convert.ToInt32(seat["scale"]), (string)seat["sound"], (string)seat["tune"], (bool)seat["appsOnly"] ? 1 : 0); }
         while (why == NobodyListens && patience.Elapsed.TotalSeconds < 20 && Pause(500));
         if (why != 0) { to.WriteLine("error Windows did not let " + seat["user"] + " in, code " + why.ToString("x8")); return; }
 
-        new Thread(() => { try { string line; while ((line = from.ReadLine()) != null) if (line == "unlock") Unlock((string)seat["password"]); else Obey(line, logs); } catch (IOException) { } Environment.Exit(0); }) { IsBackground = true }.Start();
+        new Thread(() => {
+            try {
+                string line;
+                while ((line = from.ReadLine()) != null)
+                    if (line == "unlock") Unlock((string)seat["password"]); else Obey(line, logs);
+            } catch (IOException) { }
+            SharedInput.Stop();
+            Environment.Exit(0);
+        }) { IsBackground = true }.Start();
         new Thread(() => { uint? id; while ((id = Child()) == null) Thread.Sleep(100); to.WriteLine("session " + id); }) { IsBackground = true }.Start();
-        LinkRun(); to.WriteLine("lost");
+        LinkRun();
+        SharedInput.Stop();
+        try { to.WriteLine("lost"); } catch (IOException) { }
     }
 
     static bool Pause(int ms) { Thread.Sleep(ms); return true; }
