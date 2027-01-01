@@ -1,6 +1,25 @@
 # Second Seat
 
-This Windows x64 fork combines a WinForms control panel, a local FreeRDP connection and a Direct3D viewer. A small Rust DLL handles optional per-user services inside the existing process.
+**Windows 11 x64 · v0.2.0** · [Download installer](https://github.com/minamidotoplayer/second-seat/releases/download/v0.2.0/SecondSeatSetup.exe) · [Try the preview](https://github.com/minamidotoplayer/second-seat/releases/download/v0.2.0/SecondSeatPreview.exe) · [SHA-256 checksums](https://github.com/minamidotoplayer/second-seat/releases/download/v0.2.0/SHA256SUMS.txt)
+
+The preview uses sample data. The installer is unsigned and needs administrator approval. [Read the setup notes](#install-or-update) before switching from the original version.
+
+I forked [Second Seat](https://github.com/cziberpv/second-seat) to play WoW on one Windows PC with two monitors. My 200 Hz screen is also my primary display. When I gave it to the second player, the fullscreen viewer covered my open windows and the system tray.
+
+I changed the handoff so my windows, the tray and the [control panel](#control-your-seat) stay on the other screen. Closing seat 2 restores the display layout. I can save a refresh rate for each monitor and [switch one keyboard and mouse between seats](#main-mouse-and-keyboard) with **Ctrl + Alt + F10**.
+
+## What changed at 200 Hz
+
+I slowed the extra RDP video stream independently of the local viewer and cut the amount of data copied on each frame. I also added **Apps only** so I can launch a game without starting Explorer on the second account.
+
+I compared two builds of this fork on the same monitor using a moving texture at 1920 × 1080.
+
+| Build | Second session | Output FPS | CPU including the RDP host |
+| --- | --- | ---: | ---: |
+| `7198108` | Windows desktop | 196.76 | 20.06% |
+| `f2526b0` | Apps only | 199.39 | 7.84% |
+
+Both runs stayed close to 200 unique output frames per second. The session mode and RDP settings changed between runs, so I can’t isolate the CPU savings from any one change. I haven’t measured input latency in WoW. [Full results, including memory usage](RESULTS.md#live-measurements).
 
 ## Language
 
@@ -61,14 +80,20 @@ About ten seconds after opening, this fork checks the selected running instances
 
 Windows can start services again on demand. **Resume user services** appears in the tray menu for accepted stops. If an instance is still stopping, retry later. This fork checks ownership again before resuming. Closing the seat signs the second account out. Windows manages the next logon's instances. The service log records accepted requests and pending restores. A selection does not guarantee a service was running or that any memory was freed.
 
-## Install for a live test
+## Install or update
 
-1. Save work on seat 2. In regular Second Seat, close the seat, release any dedicated devices you plan to use and choose **Stop service**. Keep the two versions separate. Keep the upstream service stopped while running this fork.
-2. Run **SecondSeatSetup.exe** from the **Installer** folder of the desktop package. This local build is unsigned. Setup requests administrator approval and installs a LocalSystem service. Supply the password of an existing local second account in **Windows account**. This fork uses a separate machine-protected secret and does not import the regular account configuration. Never put passwords in JSON.
+This fork supports one assigned monitor for the second user. It predates the original project's multi-monitor and microphone changes. Both versions use Windows child sessions and physical devices. Run only one at a time.
+
+1. If the original version is installed, save work, close the second seat and let Windows restore the devices. Open `services.msc` as administrator and stop **Seat**. The original tray's **Quit the program** action restarts that service. Check which service is running after a reboot.
+2. Run **SecondSeatSetup.exe**. It installs **Second Seat Service** as LocalSystem. Choose a separate local Windows account with a nonempty password. Enter that password in **Windows account**. The installer stores a machine-protected secret and keeps it out of the profile JSON.
 3. Choose the correct display, refresh rate, sound and input mode. Keep **Start service with Windows** off while evaluating. **Reduce RDP CPU usage** is on by default. **Apps only** and **Pause selected services** are off. Select **Install**, then **Open seat** in the control window or tray.
-4. Save any work before choosing **Close seat**. Verify that controls and displays are back, release dedicated devices, then choose **Stop service** in this fork. Restart the regular version with its original shortcut. To start the fork again when the upstream service is stopped, use **Start Second Seat**. Remove only **Second Seat** in Windows Installed apps when done.
+4. Save the second user's work before choosing **Close seat**. This signs them out. To switch back to the original version, release dedicated devices, choose **Stop service** and start **Seat** in Windows Services. Use **Start Second Seat** to restart this fork after stopping **Seat**.
 
-Upgrades keep the original internal service name `SeatLab`, program directory `%ProgramFiles%\SeatLab`, settings and recovery records in `%ProgramData%\SeatLab`, and separate tray, pipe and GPU resource names. The visible service name is **Second Seat Service**. To update an existing copy, close the seat and control panel, then run `SecondSeatSetup.exe /quiet`. This replaces program files and keeps the existing profile. This fork checks for a running regular service and overlapping parked devices. It still uses the same Windows child-session facility, display configuration and physical USB stack. Opening a seat can temporarily change display and RDP settings and assign dedicated USB drivers. Never run both versions at once. If recovery is pending, resolve it in the version that made the changes.
+**Updating this fork** — Close seat 2 and exit the control panel. Run `SecondSeatSetup.exe /quiet` to replace program files and keep the saved profile. Updates keep the internal service name `SeatLab` and the existing directories under `%ProgramFiles%\SeatLab` and `%ProgramData%\SeatLab`.
+
+**Removal** — Close seat 2, release any dedicated devices and exit the panel. Run `"%ProgramFiles%\SeatLab\Setup.exe" /remove` from Command Prompt to select this fork's uninstaller.
+
+Opening a seat can temporarily change display and RDP settings and assign dedicated USB drivers. If recovery is pending, resolve it in the version that made those changes.
 
 ## Build and verification
 
