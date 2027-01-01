@@ -9,14 +9,15 @@
 #include <freerdp/input.h>
 #include <share.h>
 #include <mmsystem.h>
+#include <atomic>
 #include <mutex>
 #include <string>
 
-static FILE* journal; static rdpContext* link; static std::mutex sending; static volatile LONG live; static LONGLONG slowest; static std::string tune; static HANDLE over;
+static FILE* journal; static rdpContext* link; static std::mutex sending; static volatile LONG live; static std::string tune; static HANDLE over;
+static bool traceSends;
+static std::atomic<LONGLONG> slowestTicks{0};
 
 template <class... A> static void note(const char* f, A... a) { SYSTEMTIME t; GetLocalTime(&t); fprintf(journal, "%02u:%02u:%02u.%03u ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds); fprintf(journal, f, a...); fputc('\n', journal); fflush(journal); }
-
-static long long clock_us() { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return c.QuadPart * 1000000 / f.QuadPart; }
 
 static int knob(const char* name, int otherwise) { auto at = tune.find(std::string(name) + "="); return at == std::string::npos ? otherwise : atoi(tune.c_str() + at + strlen(name) + 1); }
 
@@ -53,19 +54,53 @@ static void opened(void*, const ChannelConnectedEventArgs* e) {
 }
 
 static DWORD WINAPI ledger(void*) {
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
     UINT64 in = 0, out = 0;
-    while (WaitForSingleObject(over, 1000) == WAIT_TIMEOUT) { UINT64 i, o; freerdp_get_stats(link->rdp, &i, &o, nullptr, nullptr); auto worst = InterlockedExchange64(&slowest, 0); note("in %llu KB out %llu KB, slowest send %lld us", (i - in) / 1024, (o - out) / 1024, worst); in = i; out = o; }
+    while (WaitForSingleObject(over, 1000) == WAIT_TIMEOUT) {
+        UINT64 i, o; freerdp_get_stats(link->rdp, &i, &o, nullptr, nullptr);
+        const auto ticks = slowestTicks.exchange(0, std::memory_order_relaxed);
+        note("in %llu KB out %llu KB, slowest send %lld us", (i - in) / 1024, (o - out) / 1024,
+             ticks * 1000000 / frequency.QuadPart);
+        in = i; out = o;
+    }
     return 0;
 }
 
-struct Timed { std::lock_guard<std::mutex> one{sending}; long long began = clock_us(); ~Timed() { auto took = clock_us() - began; if (took > slowest) slowest = took; } };
+// Always serialize input. Only log=1 needs timestamp reads on the sending thread.
+struct Timed {
+    std::lock_guard<std::mutex> one{sending};
+    LARGE_INTEGER began;
+    Timed() { if (traceSends) QueryPerformanceCounter(&began); }
+    ~Timed() {
+        if (!traceSends) return;
+        LARGE_INTEGER end; QueryPerformanceCounter(&end);
+        const auto took = end.QuadPart - began.QuadPart;
+        if (took > slowestTicks.load(std::memory_order_relaxed))
+            slowestTicks.store(took, std::memory_order_relaxed);
+    }
+};
 
 typedef void(__stdcall* Lights)(int flags); static Lights lights; static int lit;
 
 static BOOL ready(freerdp* i) {
-    if (!gdi_init(i, PIXEL_FORMAT_BGRX32)) return FALSE;
     auto c = i->context;
-    c->update->DesktopResize = [](rdpContext* c) -> BOOL { return gdi_resize(c->gdi, freerdp_settings_get_uint32(c->settings, FreeRDP_DesktopWidth), freerdp_settings_get_uint32(c->settings, FreeRDP_DesktopHeight)); };
+    // The local viewer uses a shared GPU texture. In the undecoded RDPGFX
+    // path, opened() handles frame acknowledgements independently of GDI.
+    const bool headless = !knob("see", 0) && !knob("gdi", 0) &&
+        freerdp_settings_get_bool(c->settings, FreeRDP_DeactivateClientDecoding) &&
+        freerdp_settings_get_bool(c->settings, FreeRDP_SupportGraphicsPipeline);
+    if (headless) {
+        // Slow-path updates can precede the graphics channel. FreeRDP 3.35
+        // requires both callbacks to succeed even with decoding disabled.
+        c->update->BitmapUpdate = [](rdpContext*, const BITMAP_UPDATE*) -> BOOL { return TRUE; };
+        c->update->Palette = [](rdpContext*, const PALETTE_UPDATE*) -> BOOL { return TRUE; };
+    } else if (!gdi_init(i, PIXEL_FORMAT_BGRX32)) return FALSE;
+    c->update->DesktopResize = [](rdpContext* c) -> BOOL {
+        if (!c->gdi) return TRUE;
+        return gdi_resize(c->gdi, freerdp_settings_get_uint32(c->settings, FreeRDP_DesktopWidth),
+                         freerdp_settings_get_uint32(c->settings, FreeRDP_DesktopHeight));
+    };
     c->update->SetKeyboardIndicators = [](rdpContext*, UINT16 flags) -> BOOL { note("lights %x", flags); lit = flags; if (lights) lights(flags); return TRUE; };
     note("connected, relative mouse %d", freerdp_settings_get_bool(c->settings, FreeRDP_HasRelativeMouseEvent)); return TRUE;
 }
@@ -75,7 +110,9 @@ static BOOL ready(freerdp* i) {
 API void LinkPace(int enabled) { InterlockedExchange(&pace, enabled ? 1 : 0); }
 
 API int LinkOpen(const wchar_t* log, const wchar_t* user, const wchar_t* password, int width, int height, int scale, const wchar_t* sound, const wchar_t* tuning, int appsOnly) {
-    tune = utf8(tuning); if (knob("log", 0)) SetEnvironmentVariableW(L"WLOG_FILTER", L"com.freerdp.channels.rdpsnd.client:DEBUG");
+    tune = utf8(tuning);
+    traceSends = knob("log", 0) != 0;
+    if (traceSends) SetEnvironmentVariableW(L"WLOG_FILTER", L"com.freerdp.channels.rdpsnd.client:DEBUG");
     if (!journal) journal = _wfsopen(log, L"w", _SH_DENYWR); std::wstring folder = log; folder.resize(folder.find_last_of(L'\\'));
     SetEnvironmentVariableW(L"WLOG_APPENDER", L"FILE"); SetEnvironmentVariableW(L"WLOG_LEVEL", L"WARN"); SetEnvironmentVariableW(L"WLOG_FILEAPPENDER_OUTPUT_FILE_PATH", folder.c_str()); SetEnvironmentVariableW(L"WLOG_FILEAPPENDER_OUTPUT_FILE_NAME", L"freerdp.log");
     RDP_CLIENT_ENTRY_POINTS e{}; e.Version = RDP_CLIENT_INTERFACE_VERSION; e.Size = sizeof(RDP_CLIENT_ENTRY_POINTS_V1); e.ContextSize = sizeof(rdpClientContext);
@@ -104,7 +141,15 @@ API int LinkOpen(const wchar_t* log, const wchar_t* user, const wchar_t* passwor
     std::string target = "dev:" + utf8(sound), delay = "latency:" + std::to_string(knob("latency", 100)); bool own = knob("ear", 1); const char* player[] = {"rdpsnd", own ? "sys:fake" : "sys:winmm", target.c_str(), delay.c_str()}; if (own || waveOutGetNumDevs()) { flag(FreeRDP_AudioPlayback, true); freerdp_client_add_static_channel(s, 4, player); freerdp_client_add_dynamic_channel(s, 4, player); }
 
     note("connecting as %s\\%s, tune: %s", pc, utf8(user).c_str(), tune.c_str()); if (!freerdp_connect(link->instance)) { note("FAILED %08x %s", freerdp_get_last_error(link), freerdp_get_last_error_string(freerdp_get_last_error(link))); return (int)freerdp_get_last_error(link); }
-    InterlockedExchange(&live, 1); over = CreateEventW(nullptr, TRUE, FALSE, nullptr); if (knob("log", 0)) CreateThread(nullptr, 0, ledger, nullptr, 0, nullptr); return 0;
+    InterlockedExchange(&live, 1);
+    if (traceSends) {
+        over = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (over) {
+            HANDLE thread = CreateThread(nullptr, 0, ledger, nullptr, 0, nullptr);
+            if (thread) CloseHandle(thread);
+        }
+    }
+    return 0;
 }
 
 API void LinkType(const wchar_t* text) { for (; *text; text++) for (UINT16 way : {0, KBD_FLAGS_RELEASE}) { std::lock_guard<std::mutex> one(sending); freerdp_input_send_unicode_keyboard_event(link->input, way, *text); } }
@@ -119,7 +164,7 @@ API int LinkSee(const wchar_t* path) {
 API void LinkRun() {
     HANDLE h[64];
     while (!freerdp_shall_disconnect_context(link)) { DWORD n = freerdp_get_event_handles(link, h, 64); if (!n || WaitForMultipleObjects(n, h, FALSE, 1000) == WAIT_FAILED || !freerdp_check_event_handles(link)) break; }
-    InterlockedExchange(&live, 0); SetEvent(over); note("over %08x %s", freerdp_get_last_error(link), freerdp_get_last_error_string(freerdp_get_last_error(link)));
+    InterlockedExchange(&live, 0); if (over) SetEvent(over); note("over %08x %s", freerdp_get_last_error(link), freerdp_get_last_error_string(freerdp_get_last_error(link)));
 }
 
 API void LinkLights(Lights tell) { lights = tell; tell(lit); }
