@@ -18,11 +18,12 @@ set csc=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set opt=/nologo /optimize+ /nowarn:0649 /utf8output /codepage:65001 /platform:x64 /target:winexe /win32icon:seat.ico /r:System.Web.Extensions.dll /r:System.ServiceProcess.dll /r:System.Security.dll
 set seat=SeatTray.cs SharedInput.cs SeatApps.cs SeatLab.cs SeatService.cs SeatLink.cs SeatInput.cs SeatDoor.cs SeatPause.cs Session.cs UsbDevice.cs
 %csc% %opt% /out:..\dist\SeatLab.exe %seat% || exit /b 1
+set ui=SeatSetup.cs SeatDesign.cs PanelHost.cs PanelSave.cs ControlCenter.cs ControlClient.cs %seat%
 copy /y ..\THIRD-PARTY.txt ..\dist >nul || exit /b 1
-%csc% %opt% /define:CONTROL /main:ControlCenter /r:System.IO.Compression.dll /out:..\dist\SeatLabControl.exe ControlCenter.cs ControlClient.cs SeatSetup.cs SeatDesign.cs %seat% || exit /b 1
-set setup=%opt% /main:Setup /win32manifest:setup.manifest /r:System.IO.Compression.dll SeatSetup.cs SeatDesign.cs %seat%
+%csc% %opt% /define:CONTROL /main:ControlCenter /r:System.IO.Compression.dll /out:..\dist\SeatLabControl.exe %ui% || exit /b 1
+set setup=%opt% /main:Setup /win32manifest:setup.manifest /r:System.IO.Compression.dll %ui%
 %csc% /out:..\dist\Setup.exe %setup% || exit /b 1
 %WINDIR%\System32\tar.exe -a -cf %TEMP%\seatlab-dist.zip -C ..\dist . || exit /b 1
 %csc% /out:..\SecondSeatLabSetup.exe /resource:%TEMP%\seatlab-dist.zip,dist %setup% || exit /b 1
-%csc% %opt% /main:LabPreview /r:System.IO.Compression.dll /out:..\SeatLabPreview.exe SeatSetup.cs SeatDesign.cs %seat% || exit /b 1
+%csc% %opt% /main:LabPreview /r:System.IO.Compression.dll /out:..\SeatLabPreview.exe %ui% || exit /b 1
 echo BUILT

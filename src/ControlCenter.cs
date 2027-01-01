@@ -53,11 +53,11 @@ sealed class SeatBanner : Panel
 {
     public string PhaseName="Connecting", User="", Model="", SizeInfo="", SessionMode="";
     public int? Rate, Output;
-    internal static readonly Color Green=Ink.Hex(0x71e0ad);
-    internal const int W=704, H=250;
+    internal static readonly Color Green=Ink.Hex(0x127652);
+    internal const int W=492, H=174;
     public SeatBanner()
     {
-        DoubleBuffered=true; BackColor=Ink.Rail;
+        DoubleBuffered=true; BackColor=Ink.Paper;
         AccessibleRole=AccessibleRole.StatusBar;
     }
     internal static void Write(Graphics g, string value, float px, Color ink, int x, int y, int width, int height, bool bold=false)
@@ -88,7 +88,7 @@ sealed class SeatBanner : Panel
     {
         if (Output==fps) return;
         Output=fps;
-        Invalidate(new Rectangle(0,Height*176/H,Width*430/W,Height*69/H));
+        Invalidate(new Rectangle(Width*350/W,Height*96/H,Width*126/W,Height*34/H));
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -96,31 +96,17 @@ sealed class SeatBanner : Panel
         var g=e.Graphics;
         g.ScaleTransform(Width/(float)W,Height/(float)H);
         g.SmoothingMode=SmoothingMode.AntiAlias; g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
-        using (var bg=new LinearGradientBrush(new Point(0,0),new Point(W,H),Ink.Hex(0x1b2025),Ink.Hex(0x28333b))) g.FillRectangle(bg,0,0,W,H);
-        if (e.ClipRectangle.Right > 440*Width/W) {
-            using (var dot=new SolidBrush(Ink.Hex(0x47535d)))
-                for (int i=0;i<16;i++) for (int j=0;j<12;j++) g.FillEllipse(dot,433+i*16,60+j*15,1.7f,1.7f);
-            var art=g.Save(); g.TranslateTransform(451,-12); g.ScaleTransform(.61f,.61f);
-            SeatPreview.Station(g); g.Restore(art);
-        }
-        Ink.Fill(g,Ink.Orange,30,23,21,15,3);
-        Ink.Fill(g,BackColor,37,28,26,20,4);
-        Ink.Fill(g,Color.White,40,31,20,14,2);
-        Ink.Fill(g,Color.White,45,47,10,2,1);
-        Write(g,"Second Seat",19,Color.White,70,17,134,34,true);
-        Ink.Fill(g,Ink.Orange,193,23,43,22,4);
-        Write(g,"LAB",13,Ink.Rail,201,22,39,23,true);
-        var tint=PhaseName=="Open"?Green:PhaseName=="Closed"?Color.White:Ink.Orange;
-        using(var brush=new SolidBrush(tint)) g.FillEllipse(brush,33,96,11,11);
-        Write(g,Status,34,Color.White,53,71,390,56,true);
-        var detail=string.Join("    /    ",new[]{User,SessionMode}.Where(x=>!string.IsNullOrEmpty(x)));
-        Write(g,detail,16,Ink.Hex(0xc7d1d8),29,125,402,30);
-        Write(g,Model,18,Color.White,29,177,177,30,true);
-        Write(g,SizeInfo,14,Ink.Hex(0xb7c2ce),29,206,173,23);
-        Write(g,Rate.HasValue?Rate.Value+" Hz":"Auto",19,Color.White,200,177,104,30,true);
-        Write(g,"Refresh rate",14,Ink.Hex(0xb7c2ce),200,206,108,23);
-        Write(g,Output.HasValue?Output.Value+" FPS":"—",19,Output.HasValue?Green:Color.White,321,177,115,30,true);
-        Write(g,"Viewer output",14,Ink.Hex(0xb7c2ce),321,206,116,23);
+        var tint=PhaseName=="Open" || PhaseName=="Closed"?Green:PhaseName=="Offline"?Ink.Sub:Ink.Orange;
+        using(var brush=new SolidBrush(tint)) g.FillEllipse(brush,22,22,9,9);
+        Write(g,Status,22,Ink.Text,39,4,360,42,true);
+        Write(g,string.Join("   ·   ",new[]{User,SessionMode}.Where(x=>!string.IsNullOrEmpty(x))),14,Ink.Sub,18,47,450,24);
+        using(var rule=new Pen(Ink.Rule)) {g.DrawLine(rule,20,86,472,86);g.DrawLine(rule,20,166,472,166);}
+        Write(g,Model,16,Ink.Text,18,99,180,28,true);
+        Write(g,SizeInfo,13,Ink.Sub,18,127,178,22);
+        Write(g,Rate.HasValue?Rate.Value+" Hz":"Auto",16,Ink.Text,211,99,120,28,true);
+        Write(g,"Refresh rate",13,Ink.Sub,211,127,120,22);
+        Write(g,Output.HasValue?Output.Value+" FPS":"—",16,Output.HasValue?Green:Ink.Text,357,99,115,28,true);
+        Write(g,"Viewer output",13,Ink.Sub,357,127,116,22);
     }
 }
 
@@ -143,15 +129,15 @@ sealed class PanelButton : Button
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
         float s=g.DpiX/96f;
-        bool title=Kind=="window",solid=Kind=="main"||Kind=="warn",hot=hover && Enabled;
-        Color bg=title?(hot?Ink.Hex(0x404c57):Ink.Rail):!Enabled?Ink.Hex(0xe4e7e8):
+        bool solid=Kind=="main"||Kind=="warn",hot=hover && Enabled;
+        Color bg=!Enabled?Ink.Hex(0xe4e7e8):
             Kind=="warn"?(hot?Ink.Hex(0x96281d):Ink.Hex(0xb43023)):
             solid?(hot?Ink.Hex(0xff904d):Ink.Orange):hot?Ink.Hex(0xeaeef0):Color.White;
-        Color fg=title?Color.White:!Enabled?Ink.Sub:Kind=="warn"?Color.White:Kind=="danger"?Ink.Hex(0xa32a20):Ink.Text;
+        Color fg=!Enabled?Ink.Sub:Kind=="warn"?Color.White:Kind=="danger"?Ink.Hex(0xa32a20):Ink.Text;
         if (pressed && hot) bg=ControlPaint.Dark(bg,.06f);
-        g.Clear(title?Ink.Hex(0x263039):Ink.Paper);
+        g.Clear(Ink.Paper);
         Ink.Fill(g,bg,0,0,Width,Height,8*s);
-        if (!title && !solid && Enabled)
+        if (!solid && Enabled)
             using(var border=new Pen(Ink.Border,s)) using(var box=Ink.Box(s/2,s/2,Width-s,Height-s,8*s)) g.DrawPath(border,box);
         var icon=Symbol==null?0:Text.Length==0?20*s:26*s;
         float l=(Width-icon-(Text.Length==0?0:g.MeasureString(Text,Font).Width))/2;
@@ -161,9 +147,9 @@ sealed class PanelButton : Button
     }
 }
 
-sealed class ControlCenter : Form
+sealed class ControlCenter : Panel
 {
-    const string Caption="Second Seat Lab  /  Control";
+    internal const string Caption="Second Seat Lab  /  Control";
     [DllImport("user32")] static extern bool SetProcessDpiAwarenessContext(IntPtr dpi);
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowW(string cls,string title);
     [DllImport("user32")] static extern bool ShowWindow(IntPtr window,int how);
@@ -172,10 +158,11 @@ sealed class ControlCenter : Form
     [DllImport("user32")] static extern IntPtr SendMessageW(IntPtr w,int message,IntPtr wp,IntPtr lp);
 
     readonly SeatBanner header=new SeatBanner();
+    internal Control Header { get {return header;} }
     readonly SeatLabel note=new SeatLabel(), service=new SeatLabel(), mode=new SeatLabel();
     readonly PanelButton main=new PanelButton("main"), alternate=new PanelButton("secondary"),
-        settings=new PanelButton("secondary"), desktop=new PanelButton("secondary"), resume=new PanelButton("secondary"),
-        power=new PanelButton("secondary"), minimize=new PanelButton("window"), dismiss=new PanelButton("window");
+        desktop=new PanelButton("secondary"), resume=new PanelButton("secondary"),
+        power=new PanelButton("secondary");
     readonly System.Windows.Forms.Timer meter=new System.Windows.Forms.Timer {Interval=1000};
     readonly ToolTip hints=new ToolTip();
     readonly ControlClient client;
@@ -196,51 +183,57 @@ sealed class ControlCenter : Form
                 return;
             }
             Application.EnableVisualStyles();
-            using (var form=new ControlCenter(null)) Application.Run(form);
+            try {using (var form=new SetupForm(new ControlCenter(null))) Application.Run(form);}
+            catch(Exception e){MessageBox.Show(e.Message,"Second Seat Lab",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
         }
     }
+
+    internal bool Editable { get {return !busy && (phase=="Closed" || phase=="Parked" || phase=="Failed" || phase=="Offline");} }
+    internal event Action StateChanged;
+    internal bool Unsaved;
+    internal void Saved(){Tell("Saved. Changes apply when you next open the seat.");}
+    internal void RefreshProfile() {Observe(phase,detail);}
+    internal void Connect() {if(client!=null)client.Start();}
+    internal void CancelAsk(){confirmation=""; Render();}
 
     // Tests inject a command recorder. Only the normal entry point creates
     // a real pipe connection. The test form never starts or stops a service.
     internal ControlCenter(Action<string> recorder)
     {
-        simulation=recorder;
-        Ink.StyleTips(hints);
-        SuspendLayout();
-        AutoScaleDimensions=new SizeF(96,96); AutoScaleMode=AutoScaleMode.Dpi;
-        ClientSize=new Size(704,505); StartPosition=FormStartPosition.CenterScreen;
-        FormBorderStyle=FormBorderStyle.None; Text=Caption; BackColor=Ink.Paper; Font=Ink.Body;
-        DoubleBuffered=true; KeyPreview=true;
-        Icon=Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location);
-        header.SetBounds(0,0,704,250); Controls.Add(header);
+        simulation=recorder; Ink.StyleTips(hints);
+        SuspendLayout(); Size=new Size(492,444);
+        BackColor=Ink.Paper; Font=Ink.Body; DoubleBuffered=true;
+        header.SetBounds(0,0,492,174); Controls.Add(header);
         header.MouseDown+=(o,e)=>{if(e.Button==MouseButtons.Left){
-            ReleaseCapture(); SendMessageW(Handle,0xa1,(IntPtr)2,IntPtr.Zero);
+            ReleaseCapture(); SendMessageW(FindForm().Handle,0xa1,(IntPtr)2,IntPtr.Zero);
         }};
-        Place(main,30,272,283,48); Place(alternate,325,272,164,48); Place(settings,501,272,173,48);
-        Place(note,31,325,642,48); note.Font=Ink.Body; note.ForeColor=Ink.Sub;
-        Place(desktop,30,378,193,40); Place(resume,233,378,191,40);
-        Place(mode,31,378,642,40); mode.Font=Ink.Body; mode.ForeColor=Ink.Sub;
-        var line=new Panel { BackColor=Ink.Rule }; Place(line,0,438,704,1);
-        Place(service,49,451,448,42); service.Font=Ink.Body; service.ForeColor=Ink.Text;
-        Place(power,501,451,173,41);
-        header.Controls.Add(minimize); header.Controls.Add(dismiss);
-        minimize.SetBounds(615,12,35,35); dismiss.SetBounds(655,12,35,35);
-        minimize.AccessibleName="Minimize"; minimize.Symbol="min";
-        dismiss.AccessibleName="Close window"; dismiss.Symbol="close";
-        dismiss.Click+=(s,e)=>Close(); minimize.Click+=(s,e)=>WindowState=FormWindowState.Minimized;
-        hints.SetToolTip(dismiss,"Close the control window and leave the seat running.");
-        foreach (var b in new[]{main,alternate,desktop,resume,settings,power})
+        Place(main,20,260,278,41); Place(alternate,307,260,165,41);
+        Place(note,20,307,452,59); note.Font=Ink.Small; note.ForeColor=Ink.Sub;
+        Place(desktop,20,189,220,36); Place(resume,251,189,221,36);
+        Place(mode,20,180,452,55); mode.Font=Ink.Body; mode.ForeColor=Ink.Sub;
+        Place(new Panel {BackColor=Ink.Rule},20,386,452,1);
+        Place(service,35,393,266,45); service.Font=Ink.Small; service.ForeColor=Ink.Text;
+        Place(power,307,398,165,34);
+        foreach (var b in new[]{main,alternate,desktop,resume,power})
             b.Click+=(s,e)=>Dispatch((string)((Button)s).Tag);
-        meter.Tick+=(s,e)=>{ if(WindowState!=FormWindowState.Minimized) header.UpdateOutput(OutputMeter.Read()); };
-        FormClosed+=(s,e)=>{if(client!=null)client.Dispose();meter.Dispose();hints.Dispose();};
+        meter.Tick+=(s,e)=>header.UpdateOutput(OutputMeter.Read());
+        VisibleChanged+=(s,e)=>UpdateMeter();
+        Disposed+=(s,e)=>{if(client!=null)client.Dispose();meter.Dispose();hints.Dispose();};
         if (recorder==null) {
             client=new ControlClient((p,d)=>{
                 try {if(IsHandleCreated && !IsDisposed) BeginInvoke((Action)(()=> {if(!IsDisposed) Observe(p,d);}));}
                 catch(InvalidOperationException) {}
             });
-            Shown+=(s,e)=>client.Start();
         }
         Render(); ResumeLayout(true);
+    }
+
+    internal void UpdateMeter()
+    {
+        if(IsDisposed || simulation!=null)return;
+        var form=FindForm();
+        meter.Enabled=Visible && phase=="Open" && form!=null && form.WindowState!=FormWindowState.Minimized;
+        header.UpdateOutput(meter.Enabled?OutputMeter.Read():null);
     }
 
     void Place(Control c,int x,int y,int w,int h)
@@ -253,10 +246,10 @@ sealed class ControlCenter : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        var g=e.Graphics; g.ScaleTransform(ClientSize.Width/704f,ClientSize.Height/505f);
+        var g=e.Graphics; g.ScaleTransform(ClientSize.Width/492f,ClientSize.Height/444f);
         g.SmoothingMode=SmoothingMode.AntiAlias;
         Color lamp=phase=="Offline" || phase=="Unavailable" ? Ink.Sub : phase=="Connecting"?Ink.Orange:Ink.Hex(0x10815c);
-        using(var b=new SolidBrush(lamp))g.FillEllipse(b,31,468,9,9);
+        using(var b=new SolidBrush(lamp))g.FillEllipse(b,21,412,7,7);
     }
 
     async void ResolveMonitor(string id)
@@ -297,9 +290,9 @@ sealed class ControlCenter : Form
         header.Rate=rate==0?(int?)null:rate;
         header.PhaseName=phase; header.AccessibleName=header.Status+", "+header.User+", "+header.Model;
         header.Invalidate();
-        meter.Enabled=simulation==null && phase=="Open";
-        header.UpdateOutput(meter.Enabled?OutputMeter.Read():null);
+        UpdateMeter();
         Render();
+        if(StateChanged!=null)StateChanged();
     }
 
     internal void Sample(string state,SeatConfig profile,bool pending)
@@ -341,17 +334,16 @@ sealed class ControlCenter : Form
         ButtonState(main,primary,action,action=="switch"?"keys":action=="open"?"monitor":null);
         ButtonState(alternate,shared?"Close seat":(canRelease && ControlClient.Allowed(phase,"release"))?"Release devices":null,
             shared?"close":"release");
-        ButtonState(settings,Active?"View settings":"Settings",waiting?null:"settings","sliders");
         if(alternate.Text.Length==0)main.Width=alternate.Right-main.Left;
-        else main.Width=alternate.Left-main.Left-(int)Math.Round(ClientSize.Width*12/704.0);
+        else main.Width=alternate.Left-main.Left-(int)Math.Round(ClientSize.Width*9/492.0);
         ButtonState(desktop,open&&valid&&config.appsOnly?"Start desktop":null,"desktop","monitor");
         ButtonState(resume,open&&canResume?"Resume services":null,"resume-services");
-        resume.Left=desktop.Text.Length==0?desktop.Left:desktop.Right+(int)Math.Round(ClientSize.Width*10/704.0);
+        resume.Left=desktop.Text.Length==0?desktop.Left:desktop.Right+(int)Math.Round(ClientSize.Width*11/492.0);
         mode.Visible=desktop.Text.Length==0 && resume.Text.Length==0;
-        var summary=config.shareInput?"Main mouse and keyboard":"Dedicated USB";
-        if(config.reduceCpu)summary+="    /    Reduced RDP CPU";
+        var summary=config.shareInput?"Main mouse & keyboard":"Dedicated USB";
+        if(config.reduceCpu)summary+="   ·   Reduced RDP CPU";
         int apps=config.startApps==null?0:config.startApps.Length;
-        if(apps>0)summary+="    /    "+apps+" startup app"+(apps==1?"":"s");
+        if(apps>0)summary+="\n"+apps+" startup app"+(apps==1?"":"s");
         mode.Text=valid && !waiting?summary:"";
         service.Text=phase=="Unavailable"?"Service unavailable":waiting?"Checking service":
             (offline?"Service stopped":"Service running")+(automatic?"    ·    Starts with Windows":"    ·    Manual start");
@@ -365,19 +357,20 @@ sealed class ControlCenter : Form
             ButtonState(accept,stop?"Stop service now":"Sign out and close","confirm");
             ButtonState(back,"Go back","cancel");
             if(accept==main) {
-                main.Width=alternate.Left-main.Left-(int)Math.Round(ClientSize.Width*12/704.0);
+                main.Width=alternate.Left-main.Left-(int)Math.Round(ClientSize.Width*9/492.0);
                 power.Enabled=false;
             }
-            settings.Enabled=desktop.Enabled=resume.Enabled=false;
+            desktop.Enabled=resume.Enabled=false;
             Tell(stop?"The service will release connected USB devices. You can start it here again.":
                 "Closing signs out the second user. Save any open work first.",true);
         } else if(waiting || failed || phase=="Opening" || phase=="Closing")
             Tell(detail.Length==0?"Waiting for the Lab service.":detail,failed||phase=="Unavailable");
         else if(!valid) Tell("The Lab profile could not be read. Check the installed settings.",true);
         else if(open) Tell(shared?"Use Ctrl + Alt + F10 to switch control between desktops.":"Dedicated USB input is active.");
+        else if(Unsaved) Tell("Edits are pending. Opening a seat uses the saved settings.",true);
         else if(offline) Tell("Start the service to make the second seat available.");
         else if(phase=="Parked") Tell("Dedicated devices stay paused until you release them or open seat 2.");
-        else Tell("Opening seat 2 moves your windows to the main desktop.");
+        else Tell("Windows on the second display move to your main desktop.");
         Invalidate();
     }
 
@@ -399,22 +392,17 @@ sealed class ControlCenter : Form
             command=confirmation;confirmation="";
         }
         if(simulation!=null){simulation(command);Render();return;}
-        busy=true;Render();
+        busy=true;Render();if(StateChanged!=null)StateChanged();
         string message=null;bool warning=false;
         var ticket=revision;
         try {
-            if(command=="settings" && Active) {
-                Setup.Inspect=true;
-                try {using(var view=new SetupForm())view.ShowDialog(this);}
-                finally {Setup.Inspect=false;}
-            } else if (command=="settings" || command=="start" || command=="stop") {
+            if (command=="start" || command=="stop") {
                 Tell("Waiting for Windows…");
                 using(var p=ControlClient.Manage(command)){
                     await Task.Run(()=>p.WaitForExit());
                     if(IsDisposed)return;
                     if(p.ExitCode!=0)throw new InvalidOperationException("Windows could not finish this action.");
                 }
-                if(command=="settings") Observe(phase,detail);
             } else if(!client.Send(command)){
                 warning=true;message=command=="switch"?"Input is not ready. Try Ctrl + Alt + F10 on the main keyboard.":"The service is no longer ready for that action.";
             } else {
@@ -428,7 +416,7 @@ sealed class ControlCenter : Form
         finally {
             busy=false;
             if(!IsDisposed){
-                Render();
+                Render(); if(StateChanged!=null)StateChanged();
                 if(ticket==revision && message!=null)Tell(message,warning);
             }
         }

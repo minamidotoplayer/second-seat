@@ -27,7 +27,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Second Seat Lab setup")]
 #endif
 [assembly: AssemblyProduct("Second Seat Lab")]
-[assembly: AssemblyVersion("0.1.1.1")]
+[assembly: AssemblyVersion("0.1.1.2")]
 
 class Choice
 {
@@ -150,7 +150,7 @@ static class Account
 
 }
 
-static class Setup
+static partial class Setup
 {
     const string Programs = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SecondSeatLab", Autostart = @"\Software\Microsoft\Windows\CurrentVersion\Run";
     static readonly string Bin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SeatLab"), Me = Assembly.GetExecutingAssembly().Location, Kept = Path.Combine(Bin, "Setup.exe");
@@ -161,7 +161,7 @@ static class Setup
 
     static SecurityIdentifier Sid(string s) { return new SecurityIdentifier(s); }
     static ServiceController Service() { return ServiceController.GetServices().FirstOrDefault(s => s.ServiceName == "SeatLab"); }
-    public static bool Preview, Inspect;
+    public static bool Preview;
     public static bool Installed { get { return !Preview && Service() != null; } }
     public static Dictionary<string, object> Read(string path) { return json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path)); }
     public static Dictionary<string, object> Current { get { return !Preview && File.Exists(Settings) ? Read(Settings) : new Dictionary<string, object> { { "tune", "gfx=1 ack=1" }, { "reduceCpu", true }, { "shareInput", true }, { "allowTakeover", true } }; } }
@@ -326,12 +326,13 @@ static class Setup
     }
 
     // settings == null: only the program is replaced
-    public static void Install(Dictionary<string, object> settings, string password)
+    public static void Install(Dictionary<string, object> settings, string password, bool editOnly=false)
     {
-        if (Preview || Inspect) throw new InvalidOperationException("This view cannot install.");
+        if (Preview) throw new InvalidOperationException("This view cannot install.");
         CheckDestination(settings == null || Me.Equals(Kept,StringComparison.OrdinalIgnoreCase));
         var owner = Account.AtTheScreen(); if (settings == null && !File.Exists(Settings)) throw new Exception("Nothing is installed yet, settings are needed.");
         bool edit = settings != null && Me.Equals(Kept, StringComparison.OrdinalIgnoreCase) && Installed;
+        if (editOnly && !edit) throw new InvalidOperationException("The installed Lab editor is required.");
         var pending = Files.Changed();
         if (edit && pending != null && (!pending.parked || !pending.Inactive)) throw new Exception("Close the seat first.");
         if (!edit) {
@@ -383,6 +384,7 @@ static class Setup
 
     [STAThread] static int Main(string[] args)
     {
+        if(args.Length>0 && args[0]=="/apply-panel") return PanelSave.Apply(args);
         var quiet = args.Contains("/quiet"); var remove = args.Contains("/remove"); File.WriteAllText(Log, "");
         try
         {
@@ -421,32 +423,34 @@ partial class SetupForm : Form
     readonly Label mouse = new SeatLabel(), keyboard = new SeatLabel(), said = new SeatLabel(), about = new SeatLabel();
     readonly Button findMouse = new SeatButton("Find", "find", "light"), findKeyboard = new SeatButton("Find", "find", "light");
     readonly Button go = new SeatButton(Setup.Installed ? "Save changes" : "Install", "check", "main");
-    readonly Dictionary<string, object> settings = Setup.Current;
-    readonly bool inspecting = Setup.Inspect;
+    Dictionary<string, object> settings;
+    bool inspecting;
     string mouseId, keyboardId; IntPtr clicked; Label wanted; int moved; bool done;
 
-    public SetupForm()
+    public SetupForm() : this(null) {}
+    internal SetupForm(ControlCenter panel)
     {
+        home=panel;
+        if(unified) {
+            home.SetBounds(Rail,0,FormWidth-Rail,FormHeight);
+            table.Controls.Add(home);
+        }
+        settings=unified && !Setup.Preview ? ReadInstalled() : Setup.Current;
         profile = new JavaScriptSerializer().ConvertToType<SeatConfig>(settings);
         if (profile.refreshRates == null) profile.refreshRates = new Dictionary<string, int>();
         Design();
         if (Setup.Preview) {
             ShowPreview();
-            if (inspecting) InspectSettings();
+            if (unified) AttachHome();
             return;
         }
         Fill(monitor, Hardware.SpareMonitors(), Was("monitor"));
         Fill(sound, Hardware.Sounds(), Was("sound"));
         FillRates();
         var devices = profile.devices ?? new string[0];
-        mouse.Text = keyboard.Text = inspecting ? "None" : "Select Find";
+        mouse.Text = keyboard.Text = "Select Find";
         if (devices.Length > 0) { mouseId = devices[0]; keyboardId = devices[devices.Length - 1]; mouse.Text = mouseId; keyboard.Text = keyboardId; }
         var paused = profile.pauseDevices ?? new string[0]; pauseMouse.Checked = paused.Contains(mouseId); pauseKeyboard.Checked = paused.Contains(keyboardId);
-        if (inspecting) {
-            if (!string.IsNullOrEmpty(profile.user)) user.SelectedIndex = user.Items.Add(profile.user);
-            InspectSettings();
-            return;
-        }
         user.TextChanged += (s, e) => Explain();
         monitor.DropDown += (s, e) => Fill(monitor, Hardware.SpareMonitors(), null); sound.DropDown += (s, e) => Fill(sound, Hardware.Sounds(), null);
         monitor.SelectedIndexChanged += (s, e) => FillRates();
@@ -465,18 +469,7 @@ partial class SetupForm : Form
         user.Items.AddRange(Account.Others(Account.AtTheScreen())); user.Text = Was("user") ?? ""; if (user.Text == "" && user.Items.Count == 1) user.SelectedIndex = 0; Explain();
         if (monitor.Items.Count == 0) Say("Connect and turn on a second monitor.", true);
         else Say("", false);
-    }
-
-    // Keep navigation and the app list available without registering input or wiring a save action.
-    void InspectSettings()
-    {
-        foreach (Control c in table.Controls)
-            if (c is SeatField || c is SeatSwitch || c == identify || c == findMouse || c == findKeyboard) c.Enabled = false;
-        about.Text = "Saved passwords are never displayed.";
-        said.Text = "Close seat 2 to edit these settings.";
-        go.Text = "Close"; cancel.Visible = false;
-        if (!Setup.Preview) go.Click += (s,e) => Close();
-        ShowPage(DisplayTab);
+        if (unified) AttachHome();
     }
 
     void ShowPreview()
@@ -492,7 +485,7 @@ partial class SetupForm : Form
         about.Text="Sign-in is available in the Lab installer.";
         mouse.Text=keyboard.Text="Sample device";
         identify.Enabled=false;
-        go.Text="Close preview"; go.Click+=(s,e)=>Close(); cancel.Visible=false;
+        go.Text="Close preview"; if (!unified) go.Click+=(s,e)=>Close(); cancel.Visible=false;
         said.Text="Preview only. Nothing is installed or saved.";
     }
 
@@ -550,8 +543,15 @@ partial class SetupForm : Form
 
     protected override void OnHandleCreated(EventArgs e)
     {
-        base.OnHandleCreated(e); if (Setup.Preview || inspecting) return; const int EvenInBackground = 0x100; const ushort Mouse = 2, Keyboard = 6;
-        RegisterRawInputDevices(new[] { Mouse, Keyboard }.Select(u => new Watch { Page = 1, Usage = u, Flags = EvenInBackground, Window = Handle }).ToArray(), 2, Marshal.SizeOf(typeof(Watch)));
+        base.OnHandleCreated(e);
+        if (!Setup.Preview && !unified) WatchInput(true);
+    }
+
+    void WatchInput(bool active)
+    {
+        if(Setup.Preview || watching==active)return;
+        const int EvenInBackground = 0x100, Remove = 1; const ushort Mouse = 2, Keyboard = 6;
+        if(RegisterRawInputDevices(new[] { Mouse, Keyboard }.Select(u => new Watch { Page = 1, Usage = u, Flags = active ? EvenInBackground : Remove, Window = active ? Handle : IntPtr.Zero }).ToArray(), 2, Marshal.SizeOf(typeof(Watch)))) watching=active;
     }
 
     void Find(Label what, string how) { wanted = what; moved = 0; if (what == mouse) mouseId = null; else keyboardId = null; what.Text = "Listening…"; Say(how, false); ActiveControl = null; }
@@ -559,7 +559,11 @@ partial class SetupForm : Form
     protected override void WndProc(ref Message m) { if (m.Msg == 0xff) Heard(m.LParam); base.WndProc(ref m); }
 
     // In the find mode the second keyboard must not press the buttons of this window.
-    protected override bool ProcessCmdKey(ref Message m, Keys key) { return wanted == keyboard || base.ProcessCmdKey(ref m, key); }
+    protected override bool ProcessCmdKey(ref Message m, Keys key)
+    {
+        if (unified && homeTab.Chosen && key==Keys.Escape) {home.CancelAsk(); return true;}
+        return wanted == keyboard || base.ProcessCmdKey(ref m, key);
+    }
 
     void Heard(IntPtr input)
     {
@@ -604,7 +608,7 @@ partial class SetupForm : Form
 
     async Task Install()
     {
-        if (Setup.Preview || inspecting) return;
+        if (saving || Setup.Preview || inspecting || (unified && !home.Editable)) return;
         var screen = monitor.SelectedItem as Choice; var ear = sound.SelectedItem as Choice;
         int tab; var missing = Missing(screen, ear, out tab);
         if (missing != null) { ShowPage(tab); Say(missing, true); return; }
@@ -630,13 +634,24 @@ partial class SetupForm : Form
         updated["refreshRates"] = profile.refreshRates;
         var secret = password.Text; saving = true; table.Enabled = false; Say("Saving…", false);
         try {
+            if(unified) {
+                await Task.Run(()=>PanelSave.Send(updated,secret,version));
+                password.Clear();
+                settings=ReadInstalled();
+                home.Unsaved=false; Explain(); home.RefreshProfile();
+                ShowHome(); home.Saved();
+                return;
+            }
             await Task.Run(() => Setup.Install(updated, secret));
             password.Clear();
             done = true; UpdateList(); go.Text = "Done"; cancel.Visible = false; Say("Saved. Changes apply on the next open.", false);
             foreach (Control c in table.Controls) if (c is SeatField || c is SeatSwitch || c == findMouse || c == findKeyboard) c.Enabled = false;
         }
-        catch (Exception e) { File.AppendAllText(Setup.Log, "FAILED " + e); Say(e.Message, true); }
-        saving = false; table.Enabled = true;
+        catch (Exception e) {
+            if (!unified) File.AppendAllText(Setup.Log, "FAILED " + e);
+            Say(e.Message, true);
+        }
+        finally { saving = false; table.Enabled = true; }
     }
 }
 

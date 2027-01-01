@@ -83,7 +83,7 @@ sealed class ControlClient : IDisposable
 
     public static Process Manage(string action)
     {
-        if (action != "settings" && action != "start" && action != "stop")
+        if (action != "start" && action != "stop")
             throw new ArgumentException("Unknown service action.", "action");
         var state = Inspect().State;
         CheckFile(Setup);
@@ -91,7 +91,7 @@ sealed class ControlClient : IDisposable
             action == "start" && state != ServiceControllerStatus.Stopped ||
             action == "stop" && state != ServiceControllerStatus.Running)
             throw new InvalidOperationException("The Lab service state has changed. Check its status and try again.");
-        string args = action == "settings" ? "" : action == "start" ? "/start-service" : "/stop-service";
+        string args = action == "start" ? "/start-service" : "/stop-service";
         return Process.Start(new ProcessStartInfo(Setup,args) { UseShellExecute=true, WorkingDirectory=Bin });
     }
 

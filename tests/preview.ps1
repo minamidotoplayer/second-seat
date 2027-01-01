@@ -50,7 +50,8 @@ try {
     foreach ($i in 0,1,2,3,5,4) {
         $pages[$i].PerformClick()
         [Windows.Forms.Application]::DoEvents()
-        if ($title.Text -ne $pages[$i].Text -or $master.Visible -ne ($i -eq 4)){throw "Page $i not isolated"}
+        $expected=if($i -eq 0){'Windows account'}else{$pages[$i].Text}
+        if ($title.Text -ne $expected -or $master.Visible -ne ($i -eq 4)){throw "Page $i not isolated"}
         foreach($key in 'user','password','monitor','sound','refresh','sharedInput','onlyApps','pauseUsers','autoService') {
             $page = @{user=0;password=0;monitor=1;sound=1;refresh=1;sharedInput=2;onlyApps=3;pauseUsers=4;autoService=5}[$key]
             if ((Get-PreviewField $key).Visible -ne ($page -eq $i)) {throw "Wrong page for $key"}
