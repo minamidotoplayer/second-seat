@@ -59,7 +59,7 @@ Goes wrong: CMake cannot find OpenSSL or zlib (look at the layout of `ssl`), or 
 
 ## 3. Build and verify
 
-Run `build.cmd` from the Lab checkout. The expected outputs are `SecondSeatLabSetup.exe`, `SeatLabPreview.exe` and `dist` with `SeatLab.exe` and `seatlab.dll`. The DLL implements the fixed per-user service policy. Keep the bit positions aligned with `src/SeatLab.cs`.
+Run `build.cmd` from the Lab checkout. The expected outputs are `SecondSeatLabSetup.exe`, `SeatLabPreview.exe` and `dist` with `SeatLab.exe`, `SeatLabControl.exe` and `seatlab.dll`. The DLL implements the fixed per-user service policy. Keep the bit positions aligned with `src/SeatLab.cs`.
 
 Use the offline tests in README.md before any live work. Keep live sign-in, service changes and device switching separate from these checks. Do not copy a production configuration, password or service journal to Lab. Initial setup uses an existing local account and the interactive form.
 
@@ -74,6 +74,7 @@ Use the offline tests in README.md before any live work. Keep live sign-in, serv
 | `seatview.cpp`, `SeatWindows.h` | `send` and `show`: the picture. `apart` and `back`: the monitor layout |
 | `seatsound.cpp` | Audio capture and playback threads in the two media workers |
 | `Session.cs` | Starting processes in other sessions, child session calls |
+| `ControlCenter.cs`, `ControlClient.cs` | On-demand window and verified status subscription. Use `tests/control.cmd` for offline button routing. |
 | `SeatDoor.cs`, `SeatTray.cs`, `SeatPause.cs` | The pipe between the service and the tray, the tray icon, the `hold` file |
 | `SeatSetup.cs`, `SeatDesign.cs` | The setup: the window, `/quiet`, `/remove` |
 | `seateye.cpp` | Test helper: records what arrives inside the seat |

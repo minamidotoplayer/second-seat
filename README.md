@@ -2,19 +2,36 @@
 
 An isolated Windows x64 experiment based on the `desktop` branch at `dcc6175`. Lab keeps the WinForms interface, the local FreeRDP link and the Direct3D viewer. A small Rust DLL handles optional per-user services inside the existing Lab process. There is no extra resident service for Rust.
 
+## Control your seat
+
+Open **Second Seat Lab - Control** on your desktop or run `%ProgramFiles%\SeatLab\SeatLabControl.exe`. The control window runs as the main user. It opens on demand and works alongside the tray.
+
+- Choose **Start service** if needed, then **Open seat**. Use **Settings** while the seat is closed. Windows asks for administrator approval to edit settings or manage the service.
+- **View settings** is read-only while the seat is active. The panel shows the refresh rate and, separately, recent frames per second reported by the viewer. This counts frames submitted by the viewer. It cannot measure game rendering or individual frames reaching the physical screen.
+- **Control seat 2**, **Start desktop** and **Resume services** appear when the active profile and session support them. **Close seat** requires confirmation and signs the second account out. Save work first.
+- Closing the window leaves the session running. The panel stops reading the viewer log when minimized and exits when closed. After closing the seat you can release paused devices or stop the service. Exit the panel before updating or uninstalling Lab.
+
+![Control window with a sample 200 Hz profile and an illustrative 60 FPS viewer reading](media/lab-control.png)
+
+## Settings
+
+First-time setup opens **Windows account**. An existing installation opens **Display & sound**. The account page holds the user and masked password fields. Keep the password blank to reuse the saved password for the same account. **Mouse & keyboard** holds device selection and handoff, **Session & apps** controls the desktop and startup apps, **User services** lets you pause selected per-user services, and **System** contains the RDP CPU and service startup switches. Text smoothing is local to the application. Native password entry and Windows dialogs retain system rendering.
+
+![Windows account page using sample data](media/lab-account.png)
+
 ## Try the interface first
 
-Open **SeatLabPreview.exe**. It uses sample devices and a sample account. You can try the four pages without installing Lab, signing in, saving changes or capturing your controls. The 200 Hz sample is illustrative. The real installer lists the rates Windows reports for the selected monitor and resolution.
+Open **SeatLabPreview.exe**. It uses sample devices and a sample account. You can try the six pages without installing Lab, signing in, saving changes or capturing your controls. The 200 Hz sample is illustrative. The real installer lists the rates Windows reports for the selected monitor and resolution.
 
 ![Example of two selected options in the Lab preview](media/lab-services.png)
 
 ## Main mouse and keyboard
 
-In **Display & input**, choose how you want to control seat 2.
+In **Mouse & keyboard**, choose how you want to control seat 2.
 
 - **Use main mouse and keyboard only** is on by default. No USB driver reassignment is needed.
 - For separate devices, turn that option off, choose the second mouse and keyboard and enable **Allow takeover from main controls**. Turn takeover off to reserve the shortcut for another app.
-- While Lab is open, press **Ctrl + Alt + F10** on the main keyboard or choose **Control seat 2** in the Lab tray menu. If Windows keeps focus on your original application, click **Click to control seat 2** at the top of the primary screen. Dedicated controls stay active until the input window has focus and capture succeeds.
+- While Lab is open, press **Ctrl + Alt + F10** on the main keyboard or choose **Control seat 2** in the control window or tray. If Windows keeps focus on your original application, click **Click to control seat 2** at the top of the primary screen. Dedicated controls stay active until the input window has focus and capture succeeds.
 - Press **Ctrl + Alt + F10** again or switch away with **Alt + Tab** to return. Focus loss also ends control. Lab releases pressed keys and buttons at handoff. Release and press any held controls again to use them on the receiving side.
 - **Pause on close** is separate. It keeps selected dedicated devices assigned after closing. Use **Release devices** before switching back to the regular installation.
 
@@ -38,8 +55,8 @@ Windows can start services again on demand. **Resume user services** appears in 
 ## Install for a live test
 
 1. Save work on seat 2. In regular Second Seat, close the seat, release any dedicated devices you plan to use and choose **Stop service**. Keep the two versions separate. The regular service has no knowledge of Lab and must stay stopped during the test.
-2. Run **SecondSeatLabSetup.exe** from the **Installer** folder of the desktop package. This local build is unsigned. Setup requests administrator approval and installs a LocalSystem service. Supply the password of an existing local second account in **System**. Lab uses a separate machine-protected secret and does not import the regular account configuration. Never put passwords in JSON.
-3. Choose the correct display, refresh rate, sound and input mode. Keep **Start service with Windows** off while evaluating. **Reduce RDP CPU usage** is on by default. **Apps only** and **Pause selected services** are off. Select **Install**, then **Open seat** in the Lab tray menu.
+2. Run **SecondSeatLabSetup.exe** from the **Installer** folder of the desktop package. This local build is unsigned. Setup requests administrator approval and installs a LocalSystem service. Supply the password of an existing local second account in **Windows account**. Lab uses a separate machine-protected secret and does not import the regular account configuration. Never put passwords in JSON.
+3. Choose the correct display, refresh rate, sound and input mode. Keep **Start service with Windows** off while evaluating. **Reduce RDP CPU usage** is on by default. **Apps only** and **Pause selected services** are off. Select **Install**, then **Open seat** in the control window or tray.
 4. Save any work before choosing **Close seat**. Verify that controls and displays are back, release dedicated devices, then choose **Stop service** in Lab. Restart the regular version with its original shortcut. To try Lab again when regular Seat is stopped, use **Start Second Seat Lab**. Remove only **Second Seat Lab** in Windows Installed apps when done.
 
 Lab has its own service `SeatLab`, program directory `%ProgramFiles%\SeatLab`, settings and recovery records in `%ProgramData%\SeatLab`, and separate tray, pipe and GPU resource names. Lab checks for a running regular service and overlapping parked devices. It still uses the same Windows child-session facility, display configuration and physical USB stack. Opening a seat can temporarily change display and RDP settings and assign dedicated USB drivers. Never run both versions at once. If recovery is pending, resolve it in the version that made the changes.
@@ -51,7 +68,7 @@ Use x64 MSVC, the Windows SDK, .NET Framework 4.8, Cargo with the x64 MSVC Rust 
 Run these from Windows PowerShell in the Lab checkout. The preview test opens a sample form off-screen.
 
 ```powershell
-foreach ($test in 'input','settings','windows','media','link','pools','rust') {
+foreach ($test in 'input','settings','control','windows','media','link','pools','rust') {
     & ".\tests\$test.cmd"
     if ($LASTEXITCODE) { throw "$test failed" }
 }
