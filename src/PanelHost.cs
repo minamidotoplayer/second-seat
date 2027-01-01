@@ -25,8 +25,8 @@ partial class SetupForm
     void AttachHome()
     {
         Text=ControlCenter.Caption;
-        cancel.Text="Back"; cancel.Click+=(s,e)=>ShowHome();
-        go.Text="Save";
+        cancel.Text=L10n.T("Back"); cancel.Click+=(s,e)=>ShowHome();
+        go.Text=L10n.T("Save");
         home.StateChanged+=()=>{
             QueuePlacement();
             if(!homeTab.Chosen) UpdateEditor();
@@ -57,13 +57,13 @@ partial class SetupForm
     {
         if(!unified)return;
         WatchInput(false);
-        if(wanted!=null){wanted.Text="Select Find"; wanted=null;}
+        if(wanted!=null){wanted.Text=L10n.T("Select Find"); wanted=null;}
         table.SuspendLayout();
         foreach(var item in sections) {
             item.Chosen=false; item.AccessibleDescription=null; item.Invalidate();
         }
         foreach(var group in pages) foreach(var c in group)c.Visible=false;
-        homeTab.Chosen=true; homeTab.AccessibleDescription="Selected"; homeTab.Invalidate();
+        homeTab.Chosen=true; homeTab.AccessibleDescription=L10n.T("Selected"); homeTab.Invalidate();
         pageTitle.Visible=go.Visible=cancel.Visible=said.Visible=false;
         AcceptButton=CancelButton=null;
         home.Visible=true;home.BringToFront();
@@ -87,7 +87,7 @@ partial class SetupForm
     void UpdateEditor()
     {
         inspecting=!home.Editable;
-        if(inspecting && wanted!=null){wanted.Text="Select Find";wanted=null;}
+        if(inspecting && wanted!=null){wanted.Text=L10n.T("Select Find");wanted=null;}
         WatchInput(!inspecting && sections[InputTab].Chosen);
         foreach(Control c in table.Controls)
             if(c is SeatField || c is SeatSwitch)c.Enabled=!inspecting;

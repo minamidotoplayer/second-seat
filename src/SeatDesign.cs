@@ -18,6 +18,24 @@ static class Ink
         Small = new Font("Segoe UI", 9.5f), Heading = new Font("Bahnschrift", 15, FontStyle.Bold),
         Title = new Font("Bahnschrift", 23, FontStyle.Bold), Mono = new Font("Consolas", 10.5f);
 
+    // Keep the original font on each control so changing languages never rebuilds editors.
+    static class Chinese
+    {
+        public static readonly Font Body = new Font("Microsoft YaHei UI",10.5f),
+            Strong = new Font("Microsoft YaHei UI",10.5f,FontStyle.Bold),
+            Small = new Font("Microsoft YaHei UI",9.5f),
+            Heading = new Font("Microsoft YaHei UI",15,FontStyle.Bold);
+    }
+
+    public static Font LocalFont(Font font)
+    {
+        if (!L10n.Zh) return font;
+        if (font==Strong) return Chinese.Strong;
+        if (font==Small) return Chinese.Small;
+        if (font==Heading) return Chinese.Heading;
+        return font==Body || font==Mono ? Chinese.Body : font;
+    }
+
     // Keep text smoothing local to the app, even with system font smoothing turned off.
     public static void Write(Graphics g, string text, Font font, RectangleF area, Color color,
         StringAlignment align = StringAlignment.Near, bool wrap = false, StringTrimming trim = StringTrimming.EllipsisCharacter)
@@ -29,7 +47,7 @@ static class Ink
         using (var format = new StringFormat {
             Alignment = align, LineAlignment = StringAlignment.Center, Trimming = trim,
             FormatFlags = wrap ? StringFormatFlags.LineLimit : StringFormatFlags.NoWrap
-        }) g.DrawString(text, font, b, area, format);
+        }) g.DrawString(text, LocalFont(font), b, area, format);
         g.TextRenderingHint = old;
     }
 
@@ -40,7 +58,7 @@ static class Ink
             if (e.AssociatedControl == null) return;
             using (var g=e.AssociatedControl.CreateGraphics()) {
                 g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
-                var size=Size.Ceiling(g.MeasureString(tip.GetToolTip(e.AssociatedControl),Small,(int)(460*g.DpiX/96f)));
+                var size=Size.Ceiling(g.MeasureString(tip.GetToolTip(e.AssociatedControl),LocalFont(Small),(int)(460*g.DpiX/96f)));
                 e.ToolTipSize=new Size(size.Width+16,size.Height+12);
             }
         };
@@ -159,7 +177,7 @@ sealed class SeatButton : Button
         float s = g.DpiX / 96f, space = icon == null ? 0 : (Text == "" ? 18 : 25) * s;
         if (icon != null) {
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            float start = (Width - space - g.MeasureString(Text, Font).Width) / 2;
+            float start = (Width - space - g.MeasureString(Text, Ink.LocalFont(Font)).Width) / 2;
             Ink.Symbol(g, icon, fg, Math.Max(0, start), (Height - 18 * s) / 2, 18 * s);
         }
         Ink.Write(g, Text, Font, new RectangleF(space, 0, Width - space, Height), fg, StringAlignment.Center);
@@ -195,10 +213,11 @@ sealed class SeatField : Panel
 {
     readonly Control editor;
     readonly ComboBox combo;
+    readonly string field;
     readonly Panel clip = new Panel { BackColor = Color.White };
     public SeatField(Control input, string name)
     {
-        editor = input; combo = input as ComboBox; DoubleBuffered = true;
+        field = name; editor = input; combo = input as ComboBox; DoubleBuffered = true;
         input.AccessibleName = name; input.ForeColor = Ink.Text; input.BackColor = Color.White; input.Font = Ink.Body;
         if (combo != null)
         {
@@ -216,12 +235,36 @@ sealed class SeatField : Panel
         input.EnabledChanged += (s,e) => Invalidate();
         clip.Click += (s,e) => Pick(); Click += (s,e) => Pick();
     }
+    // Format only the display text. The saved monitor, audio and rate identifiers
+    // must keep their original values, as must real device and account names.
+    internal static string RateName(Choice rate, bool summary)
+    {
+        if (rate==null || rate.Name=="Auto") return L10n.T("Auto");
+        const string prefix="Auto · ";
+        bool auto=rate.Name.StartsWith(prefix,StringComparison.Ordinal);
+        string value=auto ? rate.Name.Substring(prefix.Length) : rate.Name;
+        if (value.EndsWith(" Hz",StringComparison.Ordinal))
+            value=L10n.F("{0} Hz",value.Substring(0,value.Length-3));
+        return auto ? L10n.T("Auto")+(summary ? " " : " · ")+value : value;
+    }
+
+    internal static string DeviceName(Choice choice)
+    {
+        if (choice.Value=="" && choice.Name=="Windows default") return L10n.T("Windows default");
+        if (Setup.Preview && choice.Name=="Gaming Display") return L10n.T("Gaming Display");
+        if (choice.Name==choice.Value+" (disconnected)") return L10n.F("{0} (disconnected)",choice.Value);
+        return choice.Name;
+    }
+
     void DrawOption(object sender, DrawItemEventArgs e)
     {
         bool list = (e.State & DrawItemState.ComboBoxEdit) == 0;
         bool active = list && (e.State & DrawItemState.Selected) != 0;
         using (var b = new SolidBrush(active ? Ink.Hex(0xffe6d9) : Color.White)) e.Graphics.FillRectangle(b, e.Bounds);
-        string value = e.Index < 0 ? "Choose " + editor.AccessibleName.ToLowerInvariant() : combo.GetItemText(combo.Items[e.Index]);
+        var item=e.Index<0 ? null : combo.Items[e.Index];
+        var choice=item as Choice;
+        string value=item==null ? L10n.T("Choose "+field.ToLowerInvariant()) :
+            choice==null ? combo.GetItemText(item) : field=="Refresh rate" ? RateName(choice,false) : DeviceName(choice);
         var area = e.Bounds;
         if (list) { area.X += 7; area.Width -= 14; }
         Ink.Write(e.Graphics, value, editor.Font, area, e.Index < 0 ? Ink.Sub : Ink.Text);
@@ -252,7 +295,7 @@ sealed class SeatRail : Panel
     public SeatRail()
     {
         BackColor=Ink.Rail; DoubleBuffered=true;
-        AccessibleName="Second Seat Lab"; AccessibleRole=AccessibleRole.Grouping;
+        AccessibleName="Second Seat"; AccessibleRole=AccessibleRole.Grouping;
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -263,8 +306,7 @@ sealed class SeatRail : Panel
         Ink.Fill(g,Ink.Rail,18*s,23*s,19*s,14*s,3*s);
         Ink.Fill(g,Color.White,20*s,25*s,15*s,10*s,2*s);
         Ink.Fill(g,Color.White,24*s,37*s,7*s,1.5f*s,s/2);
-        Ink.Write(g,"Second Seat",Ink.Strong,new RectangleF(40*s,13*s,88*s,30*s),Color.White);
-        Ink.Write(g,"LAB",Ink.Small,new RectangleF(127*s,13*s,33*s,30*s),Ink.Orange,StringAlignment.Center);
+        Ink.Write(g,"Second Seat",Ink.Strong,new RectangleF(40*s,13*s,119*s,30*s),Color.White);
     }
 }
 
@@ -307,7 +349,7 @@ sealed class SeatLabel : Label
         var align = TextAlign == ContentAlignment.MiddleRight ? StringAlignment.Far :
             TextAlign == ContentAlignment.MiddleCenter ? StringAlignment.Center : StringAlignment.Near;
         Ink.Write(e.Graphics, Text, Font, new RectangleF(-2, 0, Width + 4, Height),
-            ForeColor, align, Height >= Font.GetHeight(e.Graphics) * 2);
+            ForeColor, align, Height >= Ink.LocalFont(Font).GetHeight(e.Graphics) * 2);
     }
 }
 
@@ -350,6 +392,7 @@ partial class SetupForm
     readonly Button identify = new SeatButton("Identify", "target", "light") { AccessibleName = "Identify monitor" };
     readonly Button cancel = new SeatButton("Cancel", null, "flat");
     readonly ToolTip tip = new ToolTip { InitialDelay = 350, AutoPopDelay = 10000 };
+    readonly System.Collections.Generic.List<Action> designText = new System.Collections.Generic.List<Action>();
     bool saving;
     [DllImport("user32")] static extern bool ReleaseCapture();
     [DllImport("user32")] static extern IntPtr SendMessageW(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
@@ -365,9 +408,39 @@ partial class SetupForm
         if (page >= 0) { pages[page].Add(c); if (unified) c.Visible=false; }
         return c;
     }
+
+    // Bind only captions and accessibility metadata. Replaying a translation
+    // must not change the active tab, draft settings, input capture or password.
+    void BindCaption(Control control,string key)
+    {
+        if (key.Length>0) designText.Add(()=>control.Text=L10n.T(key));
+    }
+    void BindName(Control control,string key)
+    {
+        designText.Add(()=>control.AccessibleName=L10n.T(key));
+    }
+    void BindTip(Control control,string key)
+    {
+        designText.Add(()=>tip.SetToolTip(control,L10n.T(key)));
+    }
+    void TranslateDesign()
+    {
+        foreach (var apply in designText) apply();
+        foreach (var section in sections)
+            section.AccessibleDescription=section.Chosen ? L10n.T("Selected") : null;
+        homeTab.AccessibleDescription=homeTab.Chosen ? L10n.T("Selected") : null;
+        int index=Array.FindIndex(sections,c=>c.Chosen);
+        if (index>=0) pageTitle.Text=index==AccountTab ? L10n.T("Windows account") : sections[index].Text;
+        UpdateServiceCount();
+        UpdateInputHints();
+        UpdateDisplayText();
+        table.Invalidate(true);
+    }
+
     Label Caption(string text, int x, int y, int width, int height, Font font, Color ink)
     {
-        var label = new SeatLabel { Text = text, AutoEllipsis = true, Font = font, ForeColor = ink };
+        var label = new SeatLabel { AutoEllipsis = true, Font = font, ForeColor = ink };
+        BindCaption(label,text);
         return Put(label, x,y,width,height);
     }
     void IconAt(string name, int x, int y, int size)
@@ -381,18 +454,21 @@ partial class SetupForm
         int indent = icon == null ? 0 : 22;
         Caption(name, x+indent, y, width-indent, 22, Ink.Strong, Ink.Text);
         Put(new SeatField(input, name), x, y+25, width, 35);
+        BindName(input,name);
     }
     void InputRow(int y, string icon, string name, Label device, Button find, CheckBox pause)
     {
         IconAt(icon, LeftEdge, y+8, 17);
-        Caption(name, LeftEdge+23, y, 80, 33, Ink.Strong, Ink.Text);
+        Caption(name, LeftEdge+23, y, 90, 33, Ink.Strong, Ink.Text);
         device.Font = Ink.Mono; device.ForeColor = Ink.Sub; device.AutoEllipsis = true;
         device.TextAlign = ContentAlignment.MiddleLeft; device.UseMnemonic = false;
-        Put(device, 298,y,163,33);
+        Put(device, 309,y,151,33);
         device.TextChanged+=(s,e)=>tip.SetToolTip(device,device.Text);
-        find.AccessibleName = "Find " + name.ToLowerInvariant();
-        Put(find, 472,y+1,76,31); Put(pause, 599,y+2,45,28);
-        tip.SetToolTip(pause, "Keep this device inactive after closing the seat.");
+        BindCaption(find,"Find");
+        BindName(find,"Find "+name.ToLowerInvariant());
+        BindName(pause,"Pause "+name.ToLowerInvariant()+" on close");
+        Put(find, 469,y+1,84,31); Put(pause, 599,y+2,45,28);
+        BindTip(pause,"Keep this device inactive after closing the seat.");
     }
     void Line(int y) { Put(new Panel {BackColor = Ink.Rule}, LeftEdge,y,ContentWidth,1); }
 
@@ -413,16 +489,16 @@ partial class SetupForm
     void ShowPage(int index)
     {
         if (index < 0 || index >= sections.Length) return;
-        if (wanted != null) { wanted.Text="Select Find"; wanted=null; }
+        if (wanted != null) { wanted.Text=L10n.T("Select Find"); wanted=null; }
         table.SuspendLayout();
         for (int i=0;i<sections.Length;i++) {
             bool current=i==index;
             sections[i].Chosen=current;
-            sections[i].AccessibleDescription=current ? "Selected" : null;
+            sections[i].AccessibleDescription=current ? L10n.T("Selected") : null;
             sections[i].Invalidate();
             foreach (var c in pages[i]) c.Visible=current;
         }
-        pageTitle.Text=index==AccountTab ? "Windows account" : sections[index].Text;
+        pageTitle.Text=index==AccountTab ? L10n.T("Windows account") : sections[index].Text;
         UpdateList();
         if (unified) {
             homeTab.Chosen=false; homeTab.AccessibleDescription=null; homeTab.Invalidate();
@@ -434,7 +510,7 @@ partial class SetupForm
     Label ToggleRow(CheckBox field,string title,string hint,int top)
     {
         Caption(title,LeftEdge,top,397,22,Ink.Strong,Ink.Text);
-        field.AccessibleName=title;
+        BindName(field,title);
         Put(field,599,top+7,45,28);
         return Caption(hint,LeftEdge,top+22,397,20,Ink.Small,Ink.Sub);
     }
@@ -448,7 +524,7 @@ partial class SetupForm
     }
     void PickApps()
     {
-        using (var file = new OpenFileDialog { Filter="Windows apps (*.exe)|*.exe", Multiselect=true, CheckFileExists=true, Title="Choose apps for the second seat", RestoreDirectory=true }) {
+        using (var file = new OpenFileDialog { Filter=L10n.T("Windows apps")+" (*.exe)|*.exe", Multiselect=true, CheckFileExists=true, Title=L10n.T("Choose apps for the second seat"), RestoreDirectory=true }) {
             if (file.ShowDialog(this)!=DialogResult.OK) return;
             foreach (var path in file.FileNames) {
                 if (apps.Items.Count>=24) { Say("Choose up to 24 apps.",true); break; }
@@ -471,16 +547,22 @@ partial class SetupForm
 
     void UpdateUserServices()
     {
-        int count=serviceOptions.Count(option=>option.Checked);
         foreach (var option in serviceOptions) option.Enabled=pauseUsers.Checked && !done && !inspecting;
-        serviceCount.Text = !pauseUsers.Checked ? "OFF" : count == 0 ? "CHOOSE SERVICES" : count+" OF "+serviceOptions.Length+" SELECTED";
+        UpdateServiceCount();
+    }
+
+    void UpdateServiceCount()
+    {
+        int count=serviceOptions.Count(option=>option.Checked);
+        serviceCount.Text = !pauseUsers.Checked ? L10n.T("OFF") : count == 0 ? L10n.T("CHOOSE SERVICES") :
+            L10n.F("{0} OF {1} SELECTED",count,serviceOptions.Length);
         serviceCount.ForeColor = pauseUsers.Checked ? Ink.Hex(0x99501c) : Ink.Sub;
     }
 
     void ServicesPage()
     {
         ToggleRow(pauseUsers,"Pause selected services","Check seat 2 once, 10 seconds after it opens.",57);
-        tip.SetToolTip(pauseUsers,"Only running services owned by the second session are eligible.");
+        BindTip(pauseUsers,"Only running services owned by the second session are eligible.");
         Line(112);
         Caption("Second account only",LeftEdge,120,222,25,Ink.Strong,Ink.Text);
         serviceCount=Caption("",420,120,224,25,Ink.Mono,Ink.Sub);
@@ -497,9 +579,10 @@ partial class SetupForm
             ToggleRow(option,labels[i],details[i],149+i*48);
             option.Checked=(profile.userServices ?? new string[0]).Contains(UserServices.Names[i],StringComparer.OrdinalIgnoreCase);
             option.CheckedChanged+=(s,e)=>UpdateUserServices();
-            tip.SetToolTip(option,UserServices.Names[i]+"  /  second account only");
+            string service=UserServices.Names[i];
+            designText.Add(()=>tip.SetToolTip(option,service+"  /  "+L10n.T("Second account only")));
         }
-        Caption("Windows may restart services. Use Resume services to restore them.",LeftEdge,347,ContentWidth,25,Ink.Small,Ink.Sub);
+        Caption("Windows may restart services. Use Resume services to restore them.",LeftEdge,340,ContentWidth,40,Ink.Small,Ink.Sub);
         pauseUsers.Checked=profile.pauseUserServices;
         pauseUsers.CheckedChanged+=(s,e)=>UpdateUserServices();
         UpdateUserServices();
@@ -510,8 +593,9 @@ partial class SetupForm
         ToggleRow(onlyApps,"Apps only","Skip Explorer when possible. Start desktop brings it back.",54);
         Line(106);
         Caption("Startup apps",LeftEdge,114,208,31,Ink.Strong,Ink.Text);
-        Put(removeApp,466,114,76,31); Put(addApp,548,114,96,31);
-        tip.SetToolTip(addApp,"Launch these apps as the second user when seat 2 opens.");
+        Put(removeApp,445,114,79,31); Put(addApp,530,114,114,31);
+        BindCaption(addApp,"Add app"); BindCaption(removeApp,"Remove"); BindName(apps,"Startup apps");
+        BindTip(addApp,"Launch these apps as the second user when seat 2 opens.");
         appHint=Caption("No startup apps selected.",LeftEdge,152,ContentWidth,88,Ink.Body,Ink.Sub);
         appHint.TextAlign=ContentAlignment.MiddleCenter; appHint.BackColor=Color.White;
         Put(apps,LeftEdge,152,ContentWidth,88);
@@ -537,10 +621,13 @@ partial class SetupForm
         for (int i=0;i<optional.Length;i++){
             int top=278+i*34;
             Caption(labels[i],LeftEdge,top,397,28,Ink.Body,Ink.Text);
-            optional[i].AccessibleName="Close "+labels[i];
-            Put(optional[i],599,top,45,28);
-            tip.SetToolTip(optional[i],"Close "+labels[i]+" only on seat 2. Windows may restart it.");
-            optional[i].Checked=(profile.stopComponents ?? new string[0]).Contains(SeatApps.Optional[i]);
+            var option=Put(optional[i],599,top,45,28);
+            string app=labels[i];
+            designText.Add(()=>{
+                option.AccessibleName=L10n.F("Close {0}",L10n.T(app));
+                tip.SetToolTip(option,L10n.F("Close {0} only on seat 2. Windows may restart it.",L10n.T(app)));
+            });
+            option.Checked=(profile.stopComponents ?? new string[0]).Contains(SeatApps.Optional[i]);
         }
     }
     void AccountPage()
@@ -551,21 +638,22 @@ partial class SetupForm
         about.ForeColor=Ink.Sub; about.Font=Ink.Small;
         Put(about,LeftEdge,239,ContentWidth,34);
         Line(292);
-        Caption("Windows Hello PINs won’t work here. Lab encrypts and saves the password on this PC for automatic sign-in.",LeftEdge,307,ContentWidth,47,Ink.Small,Ink.Sub);
+        Caption("Windows Hello PINs won’t work here. Second Seat encrypts and saves the password on this PC for automatic sign-in.",LeftEdge,304,ContentWidth,57,Ink.Small,Ink.Sub);
     }
 
     void DisplayPage()
     {
         Field("Monitor",monitor,"monitor",LeftEdge,66,286);
         Field("Refresh rate",refresh,"speed",492,66,152);
-        Put(identify,531,140,113,32);
+        Put(identify,510,140,134,32);
         identify.Click += (s,e) => Flash(monitor.SelectedItem as Choice);
-        tip.SetToolTip(identify,"Show the monitor name on the selected display.");
-        displayMode=Caption("",LeftEdge,140,323,32,Ink.Mono,Ink.Text);
+        BindCaption(identify,"Identify"); BindName(identify,"Identify monitor");
+        BindTip(identify,"Show the monitor name on the selected display.");
+        displayMode=Caption("",LeftEdge,140,310,32,Ink.Mono,Ink.Text);
         Caption("Auto follows Windows. Each monitor keeps its own refresh rate.",LeftEdge,184,ContentWidth,25,Ink.Small,Ink.Sub);
         Line(224);
         Field("Audio output",sound,"sound",LeftEdge,246,ContentWidth);
-        tip.SetToolTip(sound,"Choose speakers or headphones for seat 2. Windows default follows your system settings.");
+        BindTip(sound,"Choose speakers or headphones for seat 2. Windows default follows your system settings.");
     }
 
     void InputPage()
@@ -575,7 +663,7 @@ partial class SetupForm
         sharedInput.CheckedChanged+=(s,e)=>AdjustInput();
         Line(121);
         Caption("Dedicated USB",LeftEdge,132,216,25,Ink.Strong,Ink.Text);
-        Caption("Pause on close",514,132,130,25,Ink.Small,Ink.Sub).TextAlign=ContentAlignment.MiddleRight;
+        Caption("Pause on close",465,132,179,25,Ink.Small,Ink.Sub).TextAlign=ContentAlignment.MiddleRight;
         InputRow(166,"mouse","Mouse",mouse,findMouse,pauseMouse);
         InputRow(210,"keys","Keyboard",keyboard,findKeyboard,pauseKeyboard);
         Caption("Paused devices stay off until you reopen seat 2 or choose Release devices.",LeftEdge,249,ContentWidth,41,Ink.Small,Ink.Sub);
@@ -588,22 +676,27 @@ partial class SetupForm
     void AdjustInput()
     {
         foreach (var c in new Control[]{mouse,keyboard,findMouse,findKeyboard,pauseKeyboard,pauseMouse}) c.Enabled=!sharedInput.Checked && !done && !Setup.Preview && !inspecting;
-        shareHint.Text=sharedInput.Checked ? "Press " + SharedInput.Shortcut + " to switch between seats." :
-            "Choose Find, then move the mouse or press a key.";
         takeover.Enabled=!sharedInput.Checked && !done && !inspecting;
-        takeoverHint.Text=sharedInput.Checked ? "Available with a dedicated USB pair." :
-            "Press " + SharedInput.Shortcut + " to take over. Press again to return.";
-        if (sharedInput.Checked && wanted!=null) { wanted.Text="Select Find"; wanted=null; }
+        UpdateInputHints();
+        if (sharedInput.Checked && wanted!=null) { wanted.Text=L10n.T("Select Find"); wanted=null; }
+    }
+
+    void UpdateInputHints()
+    {
+        shareHint.Text=sharedInput.Checked ? L10n.F("Press {0} to switch between seats.",SharedInput.Shortcut) :
+            L10n.T("Choose Find, then move the mouse or press a key.");
+        takeoverHint.Text=sharedInput.Checked ? L10n.T("Available with a dedicated USB pair.") :
+            L10n.F("Press {0} to take over. Press again to return.",SharedInput.Shortcut);
     }
 
     void SystemPage()
     {
         ToggleRow(lowCpu,"Reduce RDP CPU usage","Keep the display at its selected refresh rate.",67);
-        tip.SetToolTip(lowCpu,"Limit the extra RDP video stream to reduce CPU usage.");
+        BindTip(lowCpu,"Limit the extra RDP video stream to reduce CPU usage.");
         lowCpu.Checked=profile.reduceCpu;
         Line(132);
         ToggleRow(autoService,"Start service with Windows","Seat 2 stays closed until you open it.",155);
-        tip.SetToolTip(autoService,"Start the Lab service at boot and show the tray icon at sign-in.");
+        BindTip(autoService,"Start the service at boot and show the tray icon at sign-in.");
         autoService.Checked=!Setup.Preview && Setup.AutoStart;
         Line(220);
         Caption("Service controls",LeftEdge,243,ContentWidth,24,Ink.Strong,Ink.Text);
@@ -644,19 +737,22 @@ partial class SetupForm
     void Design()
     {
         SuspendLayout(); table.SuspendLayout(); Ink.StyleTips(tip);
-        Text = "Second Seat Lab"; Font = Ink.Body; ForeColor = Ink.Text; BackColor = Ink.Paper;
+        Text = "Second Seat"; Font = Ink.Body; ForeColor = Ink.Text; BackColor = Ink.Paper;
         FormBorderStyle = FormBorderStyle.None; MaximizeBox = false; StartPosition = FormStartPosition.Manual;
         AutoScaleDimensions = new SizeF(96,96); AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(FormWidth, FormHeight);
         Icon = Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location);
         table.Size = ClientSize; Controls.Add(table); table.MouseDown += Drag;
         Put(rail,0,0,Rail,FormHeight); rail.MouseDown+=Drag;
+        AttachLanguage();
+        BindCaption(homeTab,homeTab.Text);
         homeTab.Visible=unified;
         homeTab.SetBounds(8,59,156,39);
         homeTab.Click+=(s,e)=>ShowHome();
         rail.Controls.Add(homeTab);
         for(int i=0;i<sections.Length;i++) {
             int index=i;
+            BindCaption(sections[i],sections[i].Text);
             sections[i].SetBounds(8,(unified ? 108 : 59)+i*46,156,39);
             sections[i].Click+=(s,e)=>ShowPage(index);
             rail.Controls.Add(sections[i]);
@@ -681,7 +777,9 @@ partial class SetupForm
         if (!unified) {
             cancel.Click += (s,e) => Close(); CancelButton = cancel; AcceptButton = go;
         }
-        tip.SetToolTip(closeWindow,"Close"); tip.SetToolTip(minimizeWindow,"Minimize");
+        BindName(closeWindow,"Close"); BindName(minimizeWindow,"Minimize");
+        BindTip(closeWindow,"Close"); BindTip(minimizeWindow,"Minimize");
+        TranslateDesign();
         FormClosing += (s,e) => { if (saving && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
         Disposed += (s,e) => tip.Dispose();
         table.ResumeLayout(); ResumeLayout(true);
@@ -700,10 +798,16 @@ partial class SetupForm
     void UpdatePreview()
     {
         var screen = monitor.SelectedItem as Choice;
-        var rate = refresh.SelectedItem as Choice;
-        displayMode.Text = screen == null ? "No display selected" : screen.Size.IsEmpty ? "Display disconnected" :
-            screen.Size.Width + " × " + screen.Size.Height + "  /  " + (rate == null ? "Auto" : rate.Name.Replace("Auto · ", "Auto "));
         identify.Enabled = !Setup.Preview && !inspecting && screen != null && Hardware.ScreenOf(screen) != null;
-        tip.SetToolTip(monitor, screen == null ? "Choose a display for the second seat." : screen.Name);
+        UpdateDisplayText();
+    }
+
+    void UpdateDisplayText()
+    {
+        var screen = monitor.SelectedItem as Choice;
+        var rate = refresh.SelectedItem as Choice;
+        displayMode.Text = screen == null ? L10n.T("No display selected") : screen.Size.IsEmpty ? L10n.T("Display disconnected") :
+            screen.Size.Width + " × " + screen.Size.Height + "  /  " + SeatField.RateName(rate,true);
+        tip.SetToolTip(monitor, screen == null ? L10n.T("Choose a display for the second seat.") : SeatField.DeviceName(screen));
     }
 }

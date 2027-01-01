@@ -129,28 +129,29 @@ sealed class AppShelf : Form
     readonly Label state = new Label { ForeColor=Color.LightGray, Height=42, Width=394 };
     public AppShelf(string[] apps,int started)
     {
-        Text = "Second Seat Lab"; BackColor = Color.FromArgb(27,32,37); ForeColor = Color.White;
-        Font = new Font("Segoe UI",10.5f); StartPosition = FormStartPosition.CenterScreen;
+        Text = "Second Seat"; BackColor = Color.FromArgb(27,32,37); ForeColor = Color.White;
+        Font = new Font(L10n.Zh ? "Microsoft YaHei UI" : "Segoe UI",10.5f); StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(464,242 + Math.Min(6,apps.Length)*50); MaximizeBox = false;
         FormBorderStyle = FormBorderStyle.FixedSingle;
-        var title = new Label { Text="Second Seat Lab", Font=new Font("Bahnschrift",22,FontStyle.Bold), ForeColor=Color.White };
+        var title = new Label { Text="Second Seat", Font=new Font("Bahnschrift",22,FontStyle.Bold), ForeColor=Color.White };
         title.SetBounds(25,20,400,43); Controls.Add(title);
-        state.Text = apps.Length == 0 ? "Choose startup apps in the first seat's Settings." : started + " of " + apps.Length + " apps started. Select an app to launch it again.";
+        state.Text = apps.Length == 0 ? L10n.T("Choose startup apps in the first seat's Settings.") :
+            L10n.F("{0} of {1} apps started. Select an app to launch it again.",started,apps.Length);
         state.Location=new Point(28,66); Controls.Add(state);
         var list = new FlowLayoutPanel { AutoScroll=true, FlowDirection=FlowDirection.TopDown, WrapContents=false };
         list.SetBounds(24,115,416,Math.Max(12,Math.Min(6,apps.Length)*50)); Controls.Add(list);
         foreach (var path in apps) {
             string target=path;
             var b=ActionButton(Path.GetFileNameWithoutExtension(path),false);
-            b.Click+=(s,e)=> state.Text=SeatApps.Launch(target) ? "Application started." : "Windows could not open this app. Check its path and permissions.";
+            b.Click+=(s,e)=> state.Text=SeatApps.Launch(target) ? L10n.T("Application started.") : L10n.T("Windows could not open this app. Check its path and permissions.");
             list.Controls.Add(b);
         }
-        var desktop=ActionButton("Start Windows desktop",true);
+        var desktop=ActionButton(L10n.T("Start Windows desktop"),true);
         desktop.Location=new Point(27,ClientSize.Height-76); Controls.Add(desktop);
         desktop.Click+=(s,e)=>{
             if (SeatApps.Launch(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe")))
                 WindowState=FormWindowState.Minimized;
-            else state.Text="Windows could not start Explorer.";
+            else state.Text=L10n.T("Windows could not start Explorer.");
         };
         FormClosing+=(s,e)=>{ if(e.CloseReason==CloseReason.UserClosing) {e.Cancel=true;WindowState=FormWindowState.Minimized;} };
         if (started>0) WindowState=FormWindowState.Minimized;

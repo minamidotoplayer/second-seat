@@ -16,15 +16,15 @@ copy /y "%rdp%\ssl\bin\*.dll" ..\dist >nul || exit /b 1
 cl /nologo /D_CRT_SECURE_NO_WARNINGS /EHsc /std:c++17 /O2 /MT /utf-8 /Fo%TEMP%\ /Fe..\dist\seateye.exe seateye.cpp user32.lib gdi32.lib dwmapi.lib winmm.lib /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup || exit /b 1
 set csc=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set opt=/nologo /optimize+ /nowarn:0649 /utf8output /codepage:65001 /platform:x64 /target:winexe /win32icon:seat.ico /r:System.Web.Extensions.dll /r:System.ServiceProcess.dll /r:System.Security.dll
-set seat=SeatTray.cs SharedInput.cs SeatApps.cs SeatLab.cs SeatService.cs SeatLink.cs SeatInput.cs SeatDoor.cs SeatPause.cs Session.cs UsbDevice.cs
+set seat=Version.cs Locale.cs SetupStrings.cs DesignStrings.cs ControlStrings.cs TrayStrings.cs SeatTray.cs SharedInput.cs SeatApps.cs SeatLab.cs SeatService.cs SeatLink.cs SeatInput.cs SeatDoor.cs SeatPause.cs Session.cs UsbDevice.cs
 %csc% %opt% /out:..\dist\SeatLab.exe %seat% || exit /b 1
-set ui=SeatSetup.cs SeatDesign.cs PanelHost.cs PanelSave.cs ControlCenter.cs ControlClient.cs %seat%
+set ui=LanguagePicker.cs SeatSetup.cs SeatDesign.cs PanelHost.cs PanelSave.cs ControlCenter.cs ControlClient.cs %seat%
 copy /y ..\THIRD-PARTY.txt ..\dist >nul || exit /b 1
 copy /y ..\LICENSE ..\dist >nul || exit /b 1
-%csc% %opt% /define:CONTROL /main:ControlCenter /r:System.IO.Compression.dll /out:..\dist\SeatLabControl.exe %ui% || exit /b 1
-set setup=%opt% /main:Setup /win32manifest:setup.manifest /r:System.IO.Compression.dll %ui%
+%csc% %opt% /define:CONTROL /main:ControlCenter /r:System.IO.Compression.dll /out:..\dist\SecondSeat.exe %ui% || exit /b 1
+set setup=%opt% /define:SETUP /main:Setup /win32manifest:setup.manifest /r:System.IO.Compression.dll %ui%
 %csc% /out:..\dist\Setup.exe %setup% || exit /b 1
 %WINDIR%\System32\tar.exe -a -cf %TEMP%\seatlab-dist.zip -C ..\dist . || exit /b 1
-%csc% /out:..\SecondSeatLabSetup.exe /resource:%TEMP%\seatlab-dist.zip,dist %setup% || exit /b 1
-%csc% %opt% /main:LabPreview /r:System.IO.Compression.dll /out:..\SeatLabPreview.exe %ui% || exit /b 1
+%csc% /out:..\SecondSeatSetup.exe /resource:%TEMP%\seatlab-dist.zip,dist %setup% || exit /b 1
+%csc% %opt% /main:LabPreview /r:System.IO.Compression.dll /out:..\SecondSeatPreview.exe %ui% || exit /b 1
 echo BUILT

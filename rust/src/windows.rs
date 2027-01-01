@@ -9,7 +9,7 @@ use std::ptr::{ null, null_mut };
 use std::time::{ Duration, Instant };
 
 #[cfg(not(target_pointer_width = "64"))]
-compile_error!("Second Seat Lab requires Windows x64");
+compile_error!("Second Seat requires Windows x64");
 
 type Raw = *mut c_void;
 type Bool = i32;

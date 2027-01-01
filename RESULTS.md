@@ -1,10 +1,10 @@
-# Lab verification
+# Second Seat verification
 
-Local Windows x64 release build with patched FreeRDP 3.35.1 and the MSVC Rust toolchain. The comparison uses the original algorithms and the Lab implementations on identical synthetic inputs.
+Local Windows x64 release build with patched FreeRDP 3.35.1 and the MSVC Rust toolchain. The comparison uses the original algorithms and the new implementations on identical synthetic inputs.
 
 ## What changed
 
-| Test case | Earlier path | Lab |
+| Test case | Earlier path | Fork |
 |---|---:|---:|
 | Unused FreeRDP GDI bitmap at 1920 × 1080 | 7.91 MiB | 0 MiB |
 | Same bitmap at 3840 × 2160 | 31.64 MiB | 0 MiB |
@@ -28,14 +28,14 @@ The GDI result covers a single bitmap on the undecoded RDPGFX path. Legacy graph
 
 ## Live measurements
 
-The Lab runtime from `f2526b0` was subsequently installed on one Windows PC. The following samples predate the optional control window. On a moving texture at 1920 × 1080 the observer counted unique output frames. CPU covers the seat processes and the Windows RDP host, normalized to the whole processor. Memory columns cover only the seat processes.
+The runtime from `f2526b0` was subsequently installed on one Windows PC. The following samples predate the optional control window. On a moving texture at 1920 × 1080 the observer counted unique output frames. CPU covers the seat processes and the Windows RDP host, normalized to the whole processor. Memory columns cover only the seat processes.
 
 | Build | Display | Mode | Duration | Output FPS | CPU | Private working set | Private bytes |
 |---|---:|---|---:|---:|---:|---:|---:|
 | `7198108` | 200 Hz | Windows desktop | 26 s | 196.76 | 20.06% | 73.3 MiB | 232.7 MiB |
 | `dcc6175` | 180 Hz | Windows desktop | 20 s | 96.32 | 8.29% | 106.3 MiB | 253.4 MiB |
-| Lab `f2526b0` | 200 Hz | Apps only | 20 s | 199.39 | 7.84% | 65.4 MiB | 271.1 MiB |
+| Fork `f2526b0` | 200 Hz | Apps only | 20 s | 199.39 | 7.84% | 65.4 MiB | 271.1 MiB |
 
-The 180 Hz run used another display and had 318 merged captures. Missed captures can lower the observed output rate. On the same 200 Hz display Lab used less CPU and physical memory in this sample, while private committed memory increased. Background activity, desktop mode and RDP settings differed. A single run cannot isolate the effect of Rust or any one optimization.
+The 180 Hz run used another display and had 318 merged captures. Missed captures can lower the observed output rate. On the same 200 Hz display the fork used less CPU and physical memory in this sample, while private committed memory increased. Background activity, desktop mode and RDP settings differed. A single run cannot isolate the effect of Rust or any one optimization.
 
-A separate game login or character screen sample recorded 59.98 FPS and 2.12% combined CPU for Lab and RDP, excluding the game itself. There is no in-world measurement. A per-user connected devices service was paused and then resumed in the test session. Physical handoff in games and browser-induced stutters still need live confirmation.
+A separate game login or character screen sample recorded 59.98 FPS and 2.12% combined CPU for the fork and RDP, excluding the game itself. There is no in-world measurement. A per-user connected devices service was paused and then resumed in the test session. Physical handoff in games and browser-induced stutters still need live confirmation.

@@ -4,8 +4,18 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
-$assembly=[Reflection.Assembly]::LoadFrom((Resolve-Path "$PSScriptRoot\..\SeatLabPreview.exe"))
+$assembly=[Reflection.Assembly]::LoadFrom((Resolve-Path "$PSScriptRoot\..\SecondSeatPreview.exe"))
 $assembly.GetType("Setup",$true).GetField("Preview").SetValue($null,$true)
+$locale=$assembly.GetType('L10n',$true)
+$static=[Reflection.BindingFlags]'NonPublic,Static'
+$translate=$locale.GetMethod('T',$static)
+function Get-PreviewString([string]$key) { $translate.Invoke($null,@($key)) }
+function Get-SavedLanguage {
+    $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Second Seat')
+    if ($key) {try { $key.GetValue('Language') } finally { $key.Dispose() }}
+}
+$savedLanguage=Get-SavedLanguage
+if (!$locale.GetMethod('Select',$static).Invoke($null,@('en',$false))) {throw 'Cannot select English in memory'}
 $ty=$assembly.GetType("SetupForm",$true)
 $form=[Activator]::CreateInstance($ty)
 $flags=[Reflection.BindingFlags]'NonPublic,Instance'
@@ -29,6 +39,13 @@ try {
     $form.CreateControl()
     [Windows.Forms.Application]::DoEvents()
     $title=Get-PreviewField 'pageTitle'
+    $pages=Get-PreviewField 'sections'
+    $picker=Get-PreviewField 'language'
+    $menu=Get-PreviewField 'languages'
+    if ($pages.Count -ne 6) {throw 'Expected six separate pages'}
+    if ($form.Text -cne 'Second Seat  /  Preview' -or !$picker.Visible -or $picker.Text -cne 'English' -or $menu.Items.Count -ne 3) {
+        throw 'Expected an English preview with three language choices'
+    }
     $toggles=Get-PreviewField 'serviceOptions'
     $master=Get-PreviewField 'pauseUsers'
     if($title.Text -ne 'User services' -or $master.Checked -or $toggles.Count -ne 4 -or @($toggles | Where-Object Enabled).Count){throw 'Expected four opt-in controls'}
@@ -42,11 +59,51 @@ try {
     $ty.GetMethod('SaveUserServices',$flags).Invoke($form,@($settings.PSObject.BaseObject))
     if(!$settings['pauseUserServices'] -or ($settings['userServices'] -join ',') -ne 'BcastDVRUserService,CDPUserSvc'){throw 'Option mapping failed'}
     Save-Preview 'services'
+
+    # Exercise the actual language-change handler on the existing form and draft.
+    $changeLanguage=$ty.GetMethod('ChangeLanguage',$flags)
+    $refresh=Get-PreviewField 'refresh'
+    $refresh.SelectedIndex=1
+    $selectedRate=$refresh.SelectedItem
+    $onlyApps=Get-PreviewField 'onlyApps'
+    $onlyApps.Checked=$true
+    foreach($code in 'ru','zh-CN','en') {
+        [void]$changeLanguage.Invoke($form,@($code))
+        [Windows.Forms.Application]::DoEvents()
+        if ($locale.GetProperty('Code',$static).GetValue($null,$null) -cne $code -or (Get-SavedLanguage) -cne $savedLanguage) {
+            throw "Language $code must apply only to this preview"
+        }
+        $checked=@($menu.Items | Where-Object Checked)
+        if ($checked.Count -ne 1 -or $checked[0].Tag -cne $code -or $picker.Text -cne $checked[0].Text) {
+            throw "Language picker out of sync for $code"
+        }
+        $scriptPattern=@{ru='[\u0400-\u04ff]';'zh-CN'='[\u4e00-\u9fff]';en='[A-Za-z]'}[$code]
+        if ($form.Text -cne ('Second Seat  /  '+(Get-PreviewString 'Preview')) -or
+            (Get-PreviewField 'go').Text -cne (Get-PreviewString 'Close preview') -or
+            !$pages[4].Chosen -or !$master.Visible -or $title.Text -cne (Get-PreviewString 'User services') -or
+            $title.Text -notmatch $scriptPattern -or (Get-PreviewField 'serviceCount').Text -notmatch $scriptPattern) {
+            throw "Incomplete translation or selected page changed for $code"
+        }
+        if (!$master.Checked -or !$toggles[1].Checked -or !$toggles[2].Checked -or $toggles[0].Checked -or $toggles[3].Checked -or
+            !$onlyApps.Checked -or ![object]::ReferenceEquals($selectedRate,$refresh.SelectedItem)) {throw "Draft changed for $code"}
+        if ($code -eq 'en') {break}
+        $suffix=$code.Split('-')[0]
+        Save-Preview "panel-$suffix"
+        $pages[0].PerformClick()
+        if ($title.Text -cne (Get-PreviewString 'Windows account') -or $title.Text -notmatch $scriptPattern) {throw "Account page not translated for $code"}
+        Save-Preview "page0-$suffix"
+        if ($code -eq 'ru') {
+            $pages[3].PerformClick()
+            if ((Get-PreviewField 'addApp').Text -notmatch $scriptPattern) {throw 'Add app not translated'}
+            Save-Preview 'page3-ru'
+        }
+        $pages[4].PerformClick()
+    }
+    $onlyApps.Checked=$false
+    $refresh.SelectedIndex=0
     $master.Checked=$false
     $ty.GetMethod('SaveUserServices',$flags).Invoke($form,@($settings.PSObject.BaseObject))
     if($settings['pauseUserServices'] -or $settings['userServices'].Count -ne 2){throw 'Selection must persist while disabled'}
-    $pages=Get-PreviewField 'sections'
-    if ($pages.Count -ne 6) {throw 'Expected six separate pages'}
     foreach ($i in 0,1,2,3,5,4) {
         $pages[$i].PerformClick()
         [Windows.Forms.Application]::DoEvents()
@@ -74,5 +131,5 @@ try {
     if ((Get-PreviewField 'password').Enabled -or (Get-PreviewField 'go').Text -ne 'Close preview') {throw 'Expected non-installing preview'}
     (Get-PreviewField 'go').PerformClick()
     if (!$form.IsDisposed){throw 'Preview must close without setup'}
-    'Preview passed. Six pages, opt-in, service mapping, disabled state, close.'
+    'Preview passed. Six pages, EN/RU/zh-CN/EN, retained draft, opt-in, service mapping, disabled state, close.'
 } finally {$form.Dispose()}

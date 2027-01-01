@@ -14,7 +14,7 @@ OpenSSL 4.1.1 builds too; we have not run it.
 
 ## 0. Talk to the person first
 
-Treat the existing Seat installation as independent. Keep stable settings, sources, credentials, devices and sessions untouched. The Lab copy uses SeatLab. Explicit approval is required to stop a live seat or install this experiment.
+Treat the existing Seat installation as independent. Keep stable settings, sources, credentials, devices and sessions untouched. This fork keeps the internal service name SeatLab. Explicit approval is required to stop a live seat or install this experiment.
 
 You are about to install a service that runs as SYSTEM, signs in a second account and optionally takes dedicated USB input devices while the seat is open. Shared mode keeps input attached to Windows. Tell them that, and settle these with them, because you cannot know the answers:
 
@@ -27,7 +27,7 @@ You are about to install a service that runs as SYSTEM, signs in a second accoun
 
 If the wrong keyboard is taken, close the seat and choose **Release devices**. A paused keyboard stays inactive until released or used by the seat again.
 
-**Lab copy.** Build the experiment/rust branch locally. The preview uses sample data. See README.md for installation, recovery and limits.
+**This fork.** Build the desktop branch locally. The preview uses sample data. See README.md for installation, recovery and limits.
 
 ## 1. Tools
 
@@ -59,9 +59,9 @@ Goes wrong: CMake cannot find OpenSSL or zlib (look at the layout of `ssl`), or 
 
 ## 3. Build and verify
 
-Run `build.cmd` from the Lab checkout. The expected outputs are `SecondSeatLabSetup.exe`, `SeatLabPreview.exe` and `dist` with `SeatLab.exe`, `SeatLabControl.exe` and `seatlab.dll`. The DLL implements the fixed per-user service policy. Keep the bit positions aligned with `src/SeatLab.cs`.
+Run `build.cmd` from this checkout. The expected outputs are `SecondSeatSetup.exe`, `SecondSeatPreview.exe` and `dist` with `SeatLab.exe`, `SecondSeat.exe` and `seatlab.dll`. The DLL implements the fixed per-user service policy. Keep the bit positions aligned with `src/SeatLab.cs`.
 
-Use the offline tests in README.md before any live work. Keep live sign-in, service changes and device switching separate from these checks. Do not copy a production configuration, password or service journal to Lab. Initial setup uses an existing local account and the interactive form.
+Use the offline tests in README.md before any live work. Keep live sign-in, service changes and device switching separate from these checks. Do not copy a production configuration, password or service journal to this installation. Initial setup uses an existing local account and the interactive form.
 
 ## Working on the code
 

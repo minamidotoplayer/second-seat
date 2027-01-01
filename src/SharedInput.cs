@@ -57,7 +57,8 @@ sealed class SharedInput : Form
     [DllImport("user32")] static extern bool SetProcessDpiAwarenessContext(IntPtr dpi);
 
     public const string Shortcut = "Ctrl + Alt + F10";
-    const string Title = "Second Seat Lab input";
+    // Both the panel and tray find the borderless input surface by this name.
+    internal const string Title = "Second Seat input";
     static SharedInput current;
     readonly Label caption = new Label { Dock=DockStyle.Fill, TextAlign=ContentAlignment.MiddleCenter };
     readonly System.Windows.Forms.Timer timeout = new System.Windows.Forms.Timer { Interval=6000 };
@@ -86,7 +87,8 @@ sealed class SharedInput : Form
             using (var form = new SharedInput()) {
                 form.registered = RegisterHotKey(form.Handle, 1, 0x4003, (uint)Keys.F10);
                 Volatile.Write(ref current,form);
-                if (!form.registered) MessageBox.Show(Shortcut + " is in use. Choose Control seat 2 in the Lab tray menu. Alt + Tab returns control.", "Second Seat Lab");
+                if (!form.registered) MessageBox.Show(L10n.F("{0} is in use. Choose {1} in the Second Seat tray menu. Alt + Tab returns control.",
+                    Shortcut,L10n.T("Control seat 2")), "Second Seat");
                 Application.Run();
             }
         }) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
@@ -136,7 +138,7 @@ sealed class SharedInput : Form
     internal static Rectangle OwnerArea()
     {
         var screen=Screen.PrimaryScreen;
-        var viewer=FindWindowW("SeatLabView","Seat Lab view");
+        var viewer=FindWindowW("SeatLabView","Second Seat view");
         if (viewer!=IntPtr.Zero && screen!=null && Screen.FromHandle(viewer).DeviceName==screen.DeviceName)
             foreach(var other in Screen.AllScreens) if(!other.Primary)return other.WorkingArea;
         return screen==null ? SystemInformation.WorkingArea : screen.WorkingArea;
@@ -148,7 +150,8 @@ sealed class SharedInput : Form
         previous = GetForegroundWindow(); home = Cursor.Position;
         var area = OwnerArea();
         Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 8);
-        caption.Text="Click to control seat 2";
+        L10n.Reload();
+        caption.Text=L10n.T("Click to control seat 2");
         caption.Cursor=Cursors.Hand;
         Show(); Activate(); SetForegroundWindow(Handle);
         if (GetForegroundWindow()==Handle) Take();
@@ -159,7 +162,7 @@ sealed class SharedInput : Form
         if (active || GetForegroundWindow()!=Handle) return;
         timeout.Stop();
         if (!MouseOnly(true)) { Hide(); return; }
-        caption.Text="Controlling seat 2     /     " + (registered ? Shortcut : "Alt + Tab") + " to return";
+        caption.Text=L10n.F("Controlling seat 2     /     {0} to return",registered ? Shortcut : "Alt + Tab");
         caption.Cursor=Cursors.Default;
         var box = new Box { Left = Left + 1, Right = Left + 2, Top = Top + 1, Bottom = Top + 2 };
         if (!ClipCursor(ref box)) { MouseOnly(false); Hide(); return; }

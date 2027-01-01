@@ -6,6 +6,7 @@ __pycache__/
 
 /SecondSeatLabSetup.exe
 /SeatLabPreview.exe
+/SecondSeatPreview.exe
 /.lab-temp/
 /rust/target/
 /output/

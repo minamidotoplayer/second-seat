@@ -35,7 +35,7 @@ static class ControlClientTests
                 ++checks;
             }
         }
-        Console.WriteLine("Lab control policy passed {0} checks.",checks);
+        Console.WriteLine("Second Seat control policy passed {0} checks.",checks);
         return 0;
     }
 }

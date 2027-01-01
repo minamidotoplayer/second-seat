@@ -5,7 +5,7 @@ $ProjectFolder = Join-Path $PSScriptRoot '..'
 $ErrorActionPreference = 'Stop'
 $folder = (Resolve-Path -LiteralPath $ProjectFolder).Path
 $dist = Join-Path $folder 'dist'
-$installer = Join-Path $folder 'SecondSeatLabSetup.exe'
+$installer = Join-Path $folder 'SecondSeatSetup.exe'
 $setupAssembly = [Reflection.Assembly]::LoadFrom($installer)
 Add-Type -AssemblyName System.IO.Compression
 $payload = $setupAssembly.GetManifestResourceStream('dist')
@@ -25,8 +25,8 @@ try {
     }
 } finally { $archive.Dispose(); $payload.Dispose() }
 if ($checkedFiles.Count -ne @(Get-ChildItem -LiteralPath $dist -File).Count) { throw 'Payload file count mismatch' }
-if ($checkedFiles.Count -ne 24 -or $checkedFiles.ContainsKey('Seat.exe')) { throw 'Unexpected Lab distribution' }
-foreach ($required in 'LICENSE','THIRD-PARTY.txt','SeatLab.exe','SeatLabControl.exe','seatlab.dll','seatlink.dll','seatview.exe','seateye.exe','Setup.exe','freerdp3.dll','freerdp-client3.dll','winpr3.dll','libz.dll') {
+if ($checkedFiles.Count -ne 24 -or $checkedFiles.ContainsKey('Seat.exe')) { throw 'Unexpected distribution' }
+foreach ($required in 'LICENSE','THIRD-PARTY.txt','SeatLab.exe','SecondSeat.exe','seatlab.dll','seatlink.dll','seatview.exe','seateye.exe','Setup.exe','freerdp3.dll','freerdp-client3.dll','winpr3.dll','libz.dll') {
     if (!$checkedFiles.ContainsKey($required)) { throw "Missing $required" }
 }
 Write-Output "Verified $($checkedFiles.Count) embedded files against dist"
@@ -68,7 +68,7 @@ if($rust.GetMethod('LabChildLogon',$flags).Invoke($null,$empty) -ne 0){throw 'In
 if($rust.GetMethod('LabInstanceSuffix',$flags).Invoke($null,[object[]]@([uint32]0,[uint32]0,[uint64]0)) -ne 0){throw 'Invalid suffix accepted'}
 $module = [Diagnostics.Process]::GetCurrentProcess().Modules | Where-Object ModuleName -eq 'seatlab.dll'
 if (!$module -or $module.FileName -ne (Join-Path $dist 'seatlab.dll')) {throw 'Expected the packaged Rust DLL'}
-'Lab runtime successfully called both read-only Rust exports.'
+'Second Seat runtime successfully called both read-only Rust exports.'
 if ($ExpectStableRunning) {
     $method = $setupAssembly.GetType('LabIsolation',$true).GetMethod('RequireExclusive',$flags)
     $arguments = [object[]]::new(1)

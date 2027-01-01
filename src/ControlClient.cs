@@ -10,8 +10,10 @@ using System.Threading.Tasks;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
-// Only the installed Lab service owns the seat. The panel subscribes to
-// its normal tray broadcasts and never opens a link or reads credentials.
+// Only the installed service owns the seat. The panel subscribes to its
+// normal tray broadcasts and never opens a link or reads credentials.
+// Keep messages as English keys until rendered. Language can change
+// while a connection is active or an error is still on screen.
 sealed class ControlClient : IDisposable
 {
     const string Service = "SeatLab";
@@ -47,7 +49,7 @@ sealed class ControlClient : IDisposable
     static void CheckFile(string path)
     {
         if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidOperationException("The installed Second Seat Lab files could not be verified.");
+            throw new InvalidOperationException("The installed Second Seat files could not be verified.");
     }
 
     static Status Inspect()
@@ -56,7 +58,7 @@ sealed class ControlClient : IDisposable
         if (!Path.IsPathRooted(Bin)) throw new InvalidOperationException("Cannot locate Program Files.");
         using (var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\SeatLab"))
         using (var user = WindowsIdentity.GetCurrent()) {
-            if (key == null) throw new InvalidOperationException("Second Seat Lab is not installed.");
+            if (key == null) throw new InvalidOperationException("Second Seat is not installed.");
             string expected = "\"" + Exe + "\" service " + user.User.Value;
             if (!string.Equals(key.GetValue("ImagePath",null,RegistryValueOptions.DoNotExpandEnvironmentNames) as string,
                                expected,StringComparison.OrdinalIgnoreCase))
@@ -64,7 +66,7 @@ sealed class ControlClient : IDisposable
         }
         CheckFile(Exe);
         if ((File.GetAttributes(Bin) & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidOperationException("The Lab installation folder is redirected.");
+            throw new InvalidOperationException("The installation folder is redirected.");
 
         // Request only SC_MANAGER_CONNECT and SERVICE_QUERY_STATUS.
         IntPtr scm = OpenSCManager(null,null,1), svc = IntPtr.Zero;
@@ -73,7 +75,7 @@ sealed class ControlClient : IDisposable
             Status result; int used;
             if (svc == IntPtr.Zero || !QueryServiceStatusEx(svc,0,out result,Marshal.SizeOf(typeof(Status)),out used)
                 || result.Type != 0x10)
-                throw new InvalidOperationException("Cannot verify the Lab service.");
+                throw new InvalidOperationException("Cannot verify the Second Seat service.");
             return result;
         } finally {
             if (svc != IntPtr.Zero) CloseServiceHandle(svc);
@@ -90,7 +92,7 @@ sealed class ControlClient : IDisposable
         if (state != ServiceControllerStatus.Running && state != ServiceControllerStatus.Stopped ||
             action == "start" && state != ServiceControllerStatus.Stopped ||
             action == "stop" && state != ServiceControllerStatus.Running)
-            throw new InvalidOperationException("The Lab service state has changed. Check its status and try again.");
+            throw new InvalidOperationException("The service state has changed. Check its status and try again.");
         string args = action == "start" ? "/start-service" : "/stop-service";
         return Process.Start(new ProcessStartInfo(Setup,args) { UseShellExecute=true, WorkingDirectory=Bin });
     }
@@ -98,7 +100,7 @@ sealed class ControlClient : IDisposable
     static bool AllowInput()
     {
         int pid;
-        IntPtr window = FindWindow(null,"Second Seat Lab input");
+        IntPtr window = FindWindow(null,SharedInput.Title);
         if (window == IntPtr.Zero || GetWindowThreadProcessId(window,out pid) == 0) return false;
         using (var input = Process.GetProcessById(pid)) {
             if (input.SessionId != WTSGetActiveConsoleSessionId() ||
@@ -183,7 +185,7 @@ sealed class ControlClient : IDisposable
             var service = Inspect();
             if (service.State != ServiceControllerStatus.Running || service.Pid == 0 ||
                 !GetNamedPipeServerProcessId(pipe.SafePipeHandle,out host) || host != service.Pid)
-                throw new InvalidOperationException("Cannot verify the Lab connection.");
+                throw new InvalidOperationException("Cannot verify the Second Seat connection.");
             var from = Pipes.Reader(pipe);
             var to = Pipes.Writer(pipe);
             lock (gate) { if (disposed) return; connected = pipe; }
@@ -193,7 +195,7 @@ sealed class ControlClient : IDisposable
                     if (line == null) break;
                     int at = line.IndexOf('|');
                     if (at <= 0 || !Enum.IsDefined(typeof(Phase),line.Substring(0,at)))
-                        throw new InvalidOperationException("Unrecognized Lab status.");
+                        throw new InvalidOperationException("Unrecognized Second Seat status.");
                     Report(line.Substring(0,at),line.Substring(at+1),to);
                 }
             } finally { lock (gate) { writer = null; connected = null; } }
@@ -205,16 +207,16 @@ sealed class ControlClient : IDisposable
         while (!disposed) {
             try {
                 var state = Inspect().State;
-                if (state == ServiceControllerStatus.Stopped) Report("Offline","The Lab service is stopped.");
+                if (state == ServiceControllerStatus.Stopped) Report("Offline","The service is stopped.");
                 else if (state == ServiceControllerStatus.Running) {
-                    if (phase != "Unavailable") Report("Connecting","Connecting to Second Seat Lab...");
+                    if (phase != "Unavailable") Report("Connecting","Connecting to Second Seat…");
                     await Read().ConfigureAwait(false);
-                    Report("Connecting","The Lab connection closed.");
+                    Report("Connecting","The connection to Second Seat closed.");
                 } else if (state==ServiceControllerStatus.StartPending || state==ServiceControllerStatus.StopPending)
-                    Report("Connecting","Waiting for the Lab service.");
-                else Report("Unavailable","The Lab service is not running.");
+                    Report("Connecting","Waiting for the service.");
+                else Report("Unavailable","The service is not running.");
             } catch (InvalidOperationException e) { Report("Unavailable",e.Message); }
-              catch (Exception) { Report("Unavailable","Unable to connect to the Lab service."); }
+              catch (Exception) { Report("Unavailable","Unable to connect to the Second Seat service."); }
             if (!disposed) await Task.Delay(2000).ConfigureAwait(false);
         }
     }

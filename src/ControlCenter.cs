@@ -62,7 +62,7 @@ sealed class SeatBanner : Panel
     }
     internal static void Write(Graphics g, string value, float px, Color ink, int x, int y, int width, int height, bool bold=false)
     {
-        using (var font=new Font(bold ? "Segoe UI Semibold" : "Segoe UI",px,FontStyle.Regular,GraphicsUnit.Pixel))
+        using (var font=new Font(L10n.FontName(bold ? "Segoe UI Semibold" : "Segoe UI"),px,FontStyle.Regular,GraphicsUnit.Pixel))
         using (var brush=new SolidBrush(ink))
         using (var fmt=new StringFormat{LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap,Trimming=StringTrimming.EllipsisCharacter})
             g.DrawString(value,font,brush,new RectangleF(x,y,width,height),fmt);
@@ -71,15 +71,15 @@ sealed class SeatBanner : Panel
     {
         get {
             switch(PhaseName) {
-                case "Open": return "Seat 2 is live";
-                case "Opening": return "Opening seat 2";
-                case "Closing": return "Closing seat 2";
-                case "Closed": return "Ready to open";
-                case "Parked": return "Devices paused";
-                case "Offline": return "Service stopped";
-                case "Failed": return "Seat needs attention";
-                case "Unavailable": return "Service unavailable";
-                default: return "Connecting";
+                case "Open": return L10n.T("Seat 2 is live");
+                case "Opening": return L10n.T("Opening seat 2");
+                case "Closing": return L10n.T("Closing seat 2");
+                case "Closed": return L10n.T("Ready to open");
+                case "Parked": return L10n.T("Devices paused");
+                case "Offline": return L10n.T("Service stopped");
+                case "Failed": return L10n.T("Seat needs attention");
+                case "Unavailable": return L10n.T("Service unavailable");
+                default: return L10n.T("Connecting");
             }
         }
     }
@@ -103,10 +103,10 @@ sealed class SeatBanner : Panel
         using(var rule=new Pen(Ink.Rule)) {g.DrawLine(rule,20,86,472,86);g.DrawLine(rule,20,166,472,166);}
         Write(g,Model,16,Ink.Text,18,99,180,28,true);
         Write(g,SizeInfo,13,Ink.Sub,18,127,178,22);
-        Write(g,Rate.HasValue?Rate.Value+" Hz":"Auto",16,Ink.Text,211,99,120,28,true);
-        Write(g,"Refresh rate",13,Ink.Sub,211,127,120,22);
+        Write(g,Rate.HasValue?L10n.F("{0} Hz",Rate.Value):L10n.T("Auto"),16,Ink.Text,211,99,120,28,true);
+        Write(g,L10n.T("Refresh rate"),13,Ink.Sub,211,127,120,22);
         Write(g,Output.HasValue?Output.Value+" FPS":"—",16,Output.HasValue?Green:Ink.Text,357,99,115,28,true);
-        Write(g,"Viewer output",13,Ink.Sub,357,127,116,22);
+        Write(g,L10n.T("Viewer output"),13,Ink.Sub,357,127,116,22);
     }
 }
 
@@ -140,7 +140,7 @@ sealed class PanelButton : Button
         if (!solid && Enabled)
             using(var border=new Pen(Ink.Border,s)) using(var box=Ink.Box(s/2,s/2,Width-s,Height-s,8*s)) g.DrawPath(border,box);
         var icon=Symbol==null?0:Text.Length==0?20*s:26*s;
-        float l=(Width-icon-(Text.Length==0?0:g.MeasureString(Text,Font).Width))/2;
+        float l=(Width-icon-(Text.Length==0?0:g.MeasureString(Text,Ink.LocalFont(Font)).Width))/2;
         if (Symbol!=null) Ink.Symbol(g,Symbol,fg,Math.Max(2,l),(Height-19*s)/2,19*s);
         if (Text.Length>0) Ink.Write(g,Text,Font,new RectangleF(icon,0,Width-icon,Height),fg,StringAlignment.Center);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g,new Rectangle(5,5,Width-10,Height-10),fg,bg);
@@ -149,7 +149,7 @@ sealed class PanelButton : Button
 
 sealed class ControlCenter : Panel
 {
-    internal const string Caption="Second Seat Lab  /  Control";
+    internal static string Caption { get {return L10n.T("Second Seat  /  Control");} }
     internal const int ReturnToOwner=0x8034;
     internal string SavedMonitor { get {return string.IsNullOrEmpty(displayId) ? null : displayId;} }
     [DllImport("user32")] static extern bool PostMessageW(IntPtr window,int msg,IntPtr wp,IntPtr lp);
@@ -171,6 +171,8 @@ sealed class ControlCenter : Panel
     readonly ControlClient client;
     readonly Action<string> simulation;
     string phase="Connecting", detail="", confirmation="", displayId="";
+    string noteKey;
+    bool noteWarning;
     SeatConfig config=new SeatConfig();
     bool canResume, canRelease, automatic, busy, valid;
     int revision;
@@ -181,7 +183,8 @@ sealed class ControlCenter : Panel
         using (var single=new Mutex(true,@"Local\SecondSeatLabControl",out first)) {
             SetProcessDpiAwarenessContext((IntPtr)(-4));
             if (!first) {
-                var old=FindWindowW(null,Caption);
+                // The existing window may use another language.
+                var old=L10n.ControlTitles.Select(title=>FindWindowW(null,title)).FirstOrDefault(w=>w!=IntPtr.Zero);
                 if (old!=IntPtr.Zero) {
                     ShowWindow(old,9);
                     PostMessageW(old,ReturnToOwner,IntPtr.Zero,IntPtr.Zero);
@@ -191,7 +194,7 @@ sealed class ControlCenter : Panel
             }
             Application.EnableVisualStyles();
             try {using (var form=new SetupForm(new ControlCenter(null))) Application.Run(form);}
-            catch(Exception e){MessageBox.Show(e.Message,"Second Seat Lab",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+            catch(Exception e){MessageBox.Show(L10n.Status(e.Message),"Second Seat",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
         }
     }
 
@@ -202,6 +205,26 @@ sealed class ControlCenter : Panel
     internal void RefreshProfile() {Observe(phase,detail);}
     internal void Connect() {if(client!=null)client.Start();}
     internal void CancelAsk(){confirmation=""; Render();}
+
+    // Repaint in place. Keep the live meter, unsaved edits, confirmations
+    // and the latest transient notice without reconnecting to the service.
+    internal void TranslateControl()
+    {
+        var title=FindForm();
+        if(title!=null)title.Text=Caption;
+        var key=noteKey; var warning=noteWarning;
+        TranslateHeader();
+        Render();
+        if(key!=null)Tell(key,warning);
+    }
+
+    void TranslateHeader()
+    {
+        if(string.IsNullOrEmpty(displayId))header.Model=L10n.T("No display");
+        header.SessionMode=valid ? L10n.T(config.appsOnly?"Apps only":"Windows desktop") : "";
+        header.AccessibleName=header.Status+", "+header.User+", "+header.Model;
+        header.Invalidate();
+    }
 
     // Tests inject a command recorder. Only the normal entry point creates
     // a real pipe connection. The test form never starts or stops a service.
@@ -264,7 +287,7 @@ sealed class ControlCenter : Panel
         try {
             var name=await Task.Run(()=>Hardware.SpareMonitors().Where(m=>m.Value==id).Select(m=>m.Name).FirstOrDefault());
             if(!IsDisposed && displayId==id && !string.IsNullOrEmpty(name)){
-                header.Model=name.Split('(')[0].Trim(); header.Invalidate();
+                header.Model=name.Split('(')[0].Trim(); TranslateHeader();
             }
         } catch(Exception) { } // The saved display ID remains usable offline.
     }
@@ -285,18 +308,17 @@ sealed class ControlCenter : Panel
             } catch(Exception) {config=new SeatConfig(); valid=false; canRelease=canResume=false;}
         }
         if(displayId!=config.monitor) {
-            displayId=config.monitor; header.Model=displayId??"No display";
+            displayId=config.monitor; header.Model=displayId;
             if(simulation==null && !string.IsNullOrEmpty(displayId)) ResolveMonitor(displayId);
         }
         header.User=config.user??"";
         header.SizeInfo=(config.size??"").Replace("x"," × ");
-        header.SessionMode=config.appsOnly?"Apps only":"Windows desktop";
         var rate=config.RateFor(config.monitor);
         var live=Regex.Match(detail,@"^(\d{2,4}) Hz\b");
         if(phase=="Open" && live.Success)rate=int.Parse(live.Groups[1].Value);
         header.Rate=rate==0?(int?)null:rate;
-        header.PhaseName=phase; header.AccessibleName=header.Status+", "+header.User+", "+header.Model;
-        header.Invalidate();
+        header.PhaseName=phase;
+        TranslateHeader();
         UpdateMeter();
         Render();
         if(StateChanged!=null)StateChanged();
@@ -313,15 +335,16 @@ sealed class ControlCenter : Panel
     void ButtonState(PanelButton button,string text,string command,string icon=null)
     {
         if(text==null)command=null;
-        button.Visible=text!=null;button.Text=text??"";button.Tag=command;button.Symbol=icon;
-        button.Enabled=!busy && command!=null;button.AccessibleName=text??"";
+        button.Visible=text!=null;button.Text=text==null?"":L10n.T(text);button.Tag=command;button.Symbol=icon;
+        button.Enabled=!busy && command!=null;button.AccessibleName=button.Text;
         button.Invalidate();
     }
 
     void Tell(string value,bool warning=false)
     {
-        note.Text=value;note.ForeColor=warning?Ink.Hex(0x9d3021):Ink.Sub;
-        hints.SetToolTip(note,value);
+        noteKey=value; noteWarning=warning;
+        note.Text=L10n.Status(value);note.ForeColor=warning?Ink.Hex(0x9d3021):Ink.Sub;
+        hints.SetToolTip(note,note.Text);
     }
 
     bool Active { get {return phase=="Open" || phase=="Opening" || phase=="Closing";} }
@@ -347,13 +370,13 @@ sealed class ControlCenter : Panel
         ButtonState(resume,open&&canResume?"Resume services":null,"resume-services");
         resume.Left=desktop.Text.Length==0?desktop.Left:desktop.Right+(int)Math.Round(ClientSize.Width*11/492.0);
         mode.Visible=desktop.Text.Length==0 && resume.Text.Length==0;
-        var summary=config.shareInput?"Main mouse & keyboard":"Dedicated USB";
-        if(config.reduceCpu)summary+="   ·   Reduced RDP CPU";
+        var summary=L10n.T(config.shareInput?"Main mouse & keyboard":"Dedicated USB");
+        if(config.reduceCpu)summary+="   ·   "+L10n.T("Reduced RDP CPU");
         int apps=config.startApps==null?0:config.startApps.Length;
-        if(apps>0)summary+="\n"+apps+" startup app"+(apps==1?"":"s");
+        if(apps>0)summary+="\n"+L10n.F(apps==1?"{0} startup app":"{0} startup apps",apps);
         mode.Text=valid && !waiting?summary:"";
-        service.Text=phase=="Unavailable"?"Service unavailable":waiting?"Checking service":
-            (offline?"Service stopped":"Service running")+(automatic?"    ·    Starts with Windows":"    ·    Manual start");
+        service.Text=phase=="Unavailable"?L10n.T("Service unavailable"):waiting?L10n.T("Checking service"):
+            L10n.T(offline?"Service stopped":"Service running")+"    ·    "+L10n.T(automatic?"Starts with Windows":"Manual start");
         ButtonState(power,waiting || Active || offline?null:"Stop service","stop");
         if(ask) {
             var stop=confirmation=="stop";
@@ -371,8 +394,8 @@ sealed class ControlCenter : Panel
             Tell(stop?"The service will release connected USB devices. You can start it here again.":
                 "Closing signs out the second user. Save any open work first.",true);
         } else if(waiting || failed || phase=="Opening" || phase=="Closing")
-            Tell(detail.Length==0?"Waiting for the Lab service.":detail,failed||phase=="Unavailable");
-        else if(!valid) Tell("The Lab profile could not be read. Check the installed settings.",true);
+            Tell(detail.Length==0?"Waiting for the service.":detail,failed||phase=="Unavailable");
+        else if(!valid) Tell("The profile could not be read. Check the installed settings.",true);
         else if(open) Tell(shared?"Use Ctrl + Alt + F10 to switch control between desktops.":"Dedicated USB input is active.");
         else if(Unsaved) Tell("Edits are pending. Opening a seat uses the saved settings.",true);
         else if(offline) Tell("Start the service to make the second seat available.");

@@ -285,7 +285,7 @@ class Seat
         var prior = Files.Changed();
         if (prior != null && !prior.parked) { Restore(); prior = Files.Changed(); }
         var who = (SecurityIdentifier)new NTAccount(Environment.MachineName, seat.user).Translate(typeof(SecurityIdentifier));
-        if (Session.User(owner)==who) throw new Exception("Choose another account for the Lab seat.");
+        if (Session.User(owner)==who) throw new Exception("Choose another account for the seat.");
         var devices = seat.ActiveDevices;
         if (prior != null && !seat.shareInput && prior.devices.Except(devices).Any()) {
             Restore(); prior = Files.Changed();

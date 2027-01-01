@@ -23,6 +23,14 @@ static class ControlTests
 
     [STAThread] static int Main(string[] args)
     {
+        L10n.Select("zh-Hans",false);
+        Check(L10n.Zh && L10n.T("Language")=="语言","simplified Chinese");
+        L10n.Select("ru",false);
+        Check(L10n.Status("Enter the Windows password for Alice.")=="Введите пароль Windows для Alice.","account text stays intact");
+        Check(L10n.Status("200 Hz · 12:34")=="200 Гц · 12:34","live status");
+        Check(L10n.Status("Unknown")=="Unknown","unknown status");
+        L10n.Select("unsupported",false);
+        Check(L10n.Code=="en","unknown preference falls back to English");
         ControlClientTests.Main();
         PanelSaveTests.Run();
         var work=new Rectangle(-1920,30,1920,1050);
@@ -81,6 +89,17 @@ static class ControlTests
             click("Open seat");
             home.Sample("Opening",profile,false);click("Cancel opening");click("Go back");
             home.Sample("Open",profile,true);Save(panel,"panel");
+            var menu=(ContextMenuStrip)field("languages");
+            Action<string> select=code=>{
+                var item=menu.Items.OfType<ToolStripMenuItem>().Single(i=>(string)i.Tag==code);
+                item.PerformClick();
+                Check(item.Checked && menu.Items.OfType<ToolStripMenuItem>().Count(i=>i.Checked)==1,"one checked language");
+                Check(panel.Text==ControlCenter.Caption && home.Unsaved && panel.Handle==h && auto.Checked,"translated in place");
+                Check(button(L10n.T("Close seat")).Enabled && sent.Count==3,"switch without service requests");
+            };
+            select("ru"); Save(panel,"home-ru");
+            select("zh-CN"); Save(panel,"home-zh");
+            select("en");
             Check(!buttons.Any(b=>b.Visible && b.Text=="Stop service"),"disable stop while active");
             tabs[5].PerformClick();
             Check(auto.Visible && !auto.Enabled && auto.Checked,"read only, retained values");

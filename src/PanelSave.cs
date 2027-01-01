@@ -135,7 +135,7 @@ internal static class PanelSave
     [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
 
     static readonly string Bin=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"SeatLab");
-    static readonly string Panel=Path.Combine(Bin,"SeatLabControl.exe"), Helper=Path.Combine(Bin,"Setup.exe");
+    static readonly string Panel=Path.Combine(Bin,"SecondSeat.exe"), Helper=Path.Combine(Bin,"Setup.exe");
 
     static SecurityIdentifier CheckInstall(bool panel)
     {
@@ -148,12 +148,12 @@ internal static class PanelSave
                 !Path.IsPathRooted(Bin) || key==null ||
                 new[]{Bin,Panel,Helper}.Any(path=>(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0) ||
                 AssemblyName.GetAssemblyName(panel?Helper:Panel).Version!=assembly.GetName().Version)
-                throw new InvalidOperationException("Use the matching installed Lab panel and setup.");
+                throw new InvalidOperationException("Use the matching installed panel and setup.");
             var owner=Account.AtTheScreen();
             string expected="\""+Path.Combine(Bin,"SeatLab.exe")+"\" service "+owner.Value;
             if (!string.Equals(key.GetValue("ImagePath") as string,expected,StringComparison.OrdinalIgnoreCase) ||
                 (panel ? identity.User!=owner : !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)))
-                throw new InvalidOperationException("Use the Lab panel from the main account.");
+                throw new InvalidOperationException("Use the panel from the main account.");
             return owner;
         }
     }
@@ -225,8 +225,8 @@ internal static class PanelSave
             code==Active ? "Close seat 2 before saving." :
             code==Password ? "Check the second Windows account and password." :
             code==Invalid ? "Check the settings and try again." :
-            code==Untrusted ? "Cannot verify the installed Lab editor." :
-            "Windows could not save the Lab settings.");
+            code==Untrusted ? "Cannot verify the installed editor." :
+            "Windows could not save the settings.");
     }
 
     internal static void Send(Dictionary<string,object> settings,string password,string originalHash)
@@ -255,7 +255,7 @@ internal static class PanelSave
                 if (error.NativeErrorCode==1223) throw new OperationCanceledException("Save canceled. Your settings are unchanged.");
                 throw;
             }
-            if (helper==null) throw new InvalidOperationException("Could not start the Lab editor.");
+            if (helper==null) throw new InvalidOperationException("Could not start the editor.");
             using (helper) {
                 var connection=pipe.BeginWaitForConnection(null,null);
                 var elapsed=Stopwatch.StartNew();

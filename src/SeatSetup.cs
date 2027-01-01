@@ -21,14 +21,6 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-#if CONTROL
-[assembly: AssemblyTitle("Second Seat Lab")]
-#else
-[assembly: AssemblyTitle("Second Seat Lab setup")]
-#endif
-[assembly: AssemblyProduct("Second Seat Lab")]
-[assembly: AssemblyVersion("0.1.2.0")]
-
 class Choice
 {
     public string Name, Value, Path; public Size Size; public int Scale = 100;
@@ -207,8 +199,11 @@ static partial class Setup
     static void Shortcut(SecurityIdentifier owner, bool remove)
     {
         if (!WindowsIdentity.GetCurrent().User.Equals(owner)) return;
-        WriteShortcut(remove,"Start Second Seat Lab.lnk",Kept,"/start-service","Start Second Seat Lab and show its tray icon");
-        WriteShortcut(remove,"Second Seat Lab - Control.lnk",Path.Combine(Bin,"SeatLabControl.exe"),"","Open Second Seat Lab controls");
+        // Retire only shortcuts that still point at this installation.
+        WriteShortcut(true,"Start Second Seat Lab.lnk",Kept,"/start-service","");
+        WriteShortcut(true,"Second Seat Lab - Control.lnk",Path.Combine(Bin,"SeatLabControl.exe"),"","");
+        WriteShortcut(remove,"Start Second Seat.lnk",Kept,"/start-service","Start Second Seat and show its tray icon");
+        WriteShortcut(remove,"Second Seat - Control.lnk",Path.Combine(Bin,"SecondSeat.exe"),"","Open Second Seat controls");
     }
 
     static void WriteShortcut(bool remove, string name, string target, string args, string description)
@@ -244,9 +239,9 @@ static partial class Setup
         using (var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\SeatLab")) {
             installed = key != null;
             if (installed && !IsLabCommand(key.GetValue("ImagePath") as string))
-                throw new InvalidOperationException("The SeatLab service belongs to a different installation.");
+                throw new InvalidOperationException("This service belongs to a different installation.");
         }
-        if (requireInstalled && !installed) throw new InvalidOperationException("Install Second Seat Lab first.");
+        if (requireInstalled && !installed) throw new InvalidOperationException("Install Second Seat first.");
         foreach (var path in new[] { Bin, Files.Data, Files.Log }) {
             if (!Directory.Exists(path)) continue;
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
@@ -257,10 +252,10 @@ static partial class Setup
 
     static void ControlService(bool start)
     {
-        if (!Me.Equals(Kept,StringComparison.OrdinalIgnoreCase)) throw new Exception("Use the installed Second Seat Lab shortcut.");
+        if (!Me.Equals(Kept,StringComparison.OrdinalIgnoreCase)) throw new Exception("Use the installed Second Seat shortcut.");
         CheckDestination(true);
         using (var svc = Service()) {
-            if (svc == null) throw new Exception("Install Second Seat Lab first.");
+            if (svc == null) throw new Exception("Install Second Seat first.");
             var limit = TimeSpan.FromSeconds(45);
             if (start) {
                 LabIsolation.RequireExclusive(json.ConvertToType<SeatConfig>(Current).ActiveDevices);
@@ -284,9 +279,10 @@ static partial class Setup
 
     static void Quiet(bool updating = false)
     {
-        foreach (var panel in Process.GetProcessesByName("SeatLabControl"))
-            using (panel) if (!panel.HasExited && string.Equals(panel.MainModule.FileName,Path.Combine(Bin,"SeatLabControl.exe"),StringComparison.OrdinalIgnoreCase))
-                throw new Exception("Close the Lab control window before updating or uninstalling.");
+        foreach (var processName in new[] {"SeatLabControl","SecondSeat"})
+        foreach (var panel in Process.GetProcessesByName(processName))
+            using (panel) if (!panel.HasExited && string.Equals(panel.MainModule.FileName,Path.Combine(Bin,processName+".exe"),StringComparison.OrdinalIgnoreCase))
+                throw new Exception("Close the control window before updating or uninstalling.");
         var pending = Files.Changed();
         if (pending != null) LabIsolation.RequireExclusive(pending.devices.ToArray());
         if (pending != null && (!pending.Inactive || (!pending.parked && !(updating && OfflineOnly(pending))))) throw new Exception("Close the seat and release the devices in the tray first.");
@@ -332,7 +328,7 @@ static partial class Setup
         CheckDestination(settings == null || Me.Equals(Kept,StringComparison.OrdinalIgnoreCase));
         var owner = Account.AtTheScreen(); if (settings == null && !File.Exists(Settings)) throw new Exception("Nothing is installed yet, settings are needed.");
         bool edit = settings != null && Me.Equals(Kept, StringComparison.OrdinalIgnoreCase) && Installed;
-        if (editOnly && !edit) throw new InvalidOperationException("The installed Lab editor is required.");
+        if (editOnly && !edit) throw new InvalidOperationException("The installed editor is required.");
         var pending = Files.Changed();
         if (edit && pending != null && (!pending.parked || !pending.Inactive)) throw new Exception("Close the seat first.");
         if (!edit) {
@@ -353,12 +349,12 @@ static partial class Setup
         if (settings != null) Save(settings, password, owner);
 
         var exe = Path.Combine(Bin, "SeatLab.exe");
-        Run("sc.exe", (Installed ? "config" : "create") + " SeatLab binPath= \"\\\"" + exe + "\\\" service " + owner.Value + "\" start= " + (automatic ? "auto" : "demand") + " DisplayName= \"Second Seat Lab\"");
+        Run("sc.exe", (Installed ? "config" : "create") + " SeatLab binPath= \"\\\"" + exe + "\\\" service " + owner.Value + "\" start= " + (automatic ? "auto" : "demand") + " DisplayName= \"Second Seat Service\"");
         Run("sc.exe", "failure SeatLab reset= 86400 actions= restart/2000/restart/5000/restart/30000");
         Boot(owner,automatic); Shortcut(owner,false);
         using (var k = Registry.LocalMachine.CreateSubKey(Programs))
         {
-            foreach (var v in new Dictionary<string, string> { { "DisplayName", "Second Seat Lab" }, { "DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3) }, { "DisplayIcon", exe }, { "Publisher", "second-seat contributors" },
+            foreach (var v in new Dictionary<string, string> { { "DisplayName", "Second Seat" }, { "DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3) }, { "DisplayIcon", exe }, { "Publisher", "second-seat contributors" },
                 { "URLInfoAbout", "https://github.com/minamidotoplayer/second-seat" }, { "ModifyPath", "\"" + Kept + "\"" }, { "UninstallString", "\"" + Kept + "\" /remove" }, { "QuietUninstallString", "\"" + Kept + "\" /remove /quiet" } }) k.SetValue(v.Key, v.Value);
             k.SetValue("NoRepair", 1); k.SetValue("EstimatedSize", (int)(Directory.GetFiles(Bin).Sum(f => new FileInfo(f).Length) / 1024));
         }
@@ -394,17 +390,17 @@ static partial class Setup
             if (!quiet && !remove) { Application.Run(new SetupForm()); return 0; }
             if (remove)
             {
-                if (!quiet && MessageBox.Show("Remove Second Seat Lab? The Windows account of the second person and their files stay.", "Second Seat Lab", MessageBoxButtons.OKCancel) != DialogResult.OK) return 0;
-                Remove(); if (!quiet) MessageBox.Show("Second Seat Lab is removed.", "Second Seat Lab");
+                if (!quiet && MessageBox.Show(L10n.T("Remove Second Seat? The Windows account of the second person and their files stay."), "Second Seat", MessageBoxButtons.OKCancel) != DialogResult.OK) return 0;
+                Remove(); if (!quiet) MessageBox.Show(L10n.T("Second Seat is removed."), "Second Seat");
             }
             else
             {
-                if (args.Length != 1) throw new Exception("Lab accepts /quiet only for an existing Lab profile. Use the installer for first setup.");
+                if (args.Length != 1) throw new Exception("Second Seat accepts /quiet only for an existing profile. Use the installer for first setup.");
                 Install(null, "");
             }
             File.AppendAllText(Log, remove ? "removed" : "installed"); return 0;
         }
-        catch (Exception e) { File.AppendAllText(Log, "FAILED " + e); if (!quiet) MessageBox.Show(e.Message, "Second Seat Lab", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+        catch (Exception e) { File.AppendAllText(Log, "FAILED " + e); if (!quiet) MessageBox.Show(L10n.Status(e.Message), "Second Seat", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
     }
 }
 
@@ -422,7 +418,7 @@ partial class SetupForm : Form
     readonly TextBox password = new TextBox { UseSystemPasswordChar = true };
     readonly Label mouse = new SeatLabel(), keyboard = new SeatLabel(), said = new SeatLabel(), about = new SeatLabel();
     readonly Button findMouse = new SeatButton("Find", "find", "light"), findKeyboard = new SeatButton("Find", "find", "light");
-    readonly Button go = new SeatButton(Setup.Installed ? "Save changes" : "Install", "check", "main");
+    readonly Button go = new SeatButton(L10n.T(Setup.Installed ? "Save changes" : "Install"), "check", "main");
     Dictionary<string, object> settings;
     bool inspecting;
     string mouseId, keyboardId; IntPtr clicked; Label wanted; int moved; bool done;
@@ -439,6 +435,7 @@ partial class SetupForm : Form
         profile = new JavaScriptSerializer().ConvertToType<SeatConfig>(settings);
         if (profile.refreshRates == null) profile.refreshRates = new Dictionary<string, int>();
         Design();
+        cancel.Text=L10n.T("Cancel");
         if (Setup.Preview) {
             ShowPreview();
             if (unified) AttachHome();
@@ -448,7 +445,7 @@ partial class SetupForm : Form
         Fill(sound, Hardware.Sounds(), Was("sound"));
         FillRates();
         var devices = profile.devices ?? new string[0];
-        mouse.Text = keyboard.Text = "Select Find";
+        mouse.Text = keyboard.Text = L10n.T("Select Find");
         if (devices.Length > 0) { mouseId = devices[0]; keyboardId = devices[devices.Length - 1]; mouse.Text = mouseId; keyboard.Text = keyboardId; }
         var paused = profile.pauseDevices ?? new string[0]; pauseMouse.Checked = paused.Contains(mouseId); pauseKeyboard.Checked = paused.Contains(keyboardId);
         user.TextChanged += (s, e) => Explain();
@@ -474,19 +471,19 @@ partial class SetupForm : Form
 
     void ShowPreview()
     {
-        Text = "Second Seat Lab  /  Preview";
-        monitor.Items.Add(new Choice { Name="Gaming Display", Value="LAB", Path="LAB#", Size=new Size(1920,1080) });
+        Text = "Second Seat  /  "+L10n.T("Preview");
+        monitor.Items.Add(new Choice { Name="Gaming Display", Value="DEMO", Path="DEMO#", Size=new Size(1920,1080) });
         monitor.SelectedIndex=0;
         foreach (var hz in new[] {200,180,165,144,120,60}) refresh.Items.Add(new Choice { Name=hz+" Hz", Value=hz.ToString() });
         refresh.SelectedIndexChanged+=(s,e)=>UpdatePreview();
         refresh.SelectedIndex=0;
         sound.Items.Add(new Choice { Name="Windows default", Value="" }); sound.SelectedIndex=0;
         user.SelectedIndex=user.Items.Add("Player 2"); user.Enabled=password.Enabled=false;
-        about.Text="Sign-in is available in the Lab installer.";
-        mouse.Text=keyboard.Text="Sample device";
+        about.Text=L10n.T("Sign-in is available in the installer.");
+        mouse.Text=keyboard.Text=L10n.T("Sample device");
         identify.Enabled=false;
-        go.Text="Close preview"; if (!unified) go.Click+=(s,e)=>Close(); cancel.Visible=false;
-        said.Text="Preview only. Nothing is installed or saved.";
+        go.Text=L10n.T("Close preview"); if (!unified) go.Click+=(s,e)=>Close(); cancel.Visible=false;
+        Say("Preview only. Nothing is installed or saved.",false);
     }
 
     bool Shared { get { return mouseId != null && mouseId == keyboardId; } }
@@ -514,7 +511,7 @@ partial class SetupForm : Form
     void Explain()
     {
         var name = user.Text.Trim(); var exists = user.Items.Cast<string>().Any(u => u.Equals(name, StringComparison.OrdinalIgnoreCase));
-        about.Text = name == "" ? "Choose an existing local account." : !exists ? "Choose an existing account from the list." : Remembered ? "Leave blank to keep your saved password." : "Enter the Windows password for " + name + ".";
+        about.Text = name == "" ? L10n.T("Choose an existing local account.") : !exists ? L10n.T("Choose an existing account from the list.") : Remembered ? L10n.T("Leave blank to keep your saved password.") : L10n.F("Enter the Windows password for {0}.",name);
     }
 
     void Fill(ComboBox box, List<Choice> choices, string chosen)
@@ -528,8 +525,8 @@ partial class SetupForm : Form
     void Say(string text, bool bad)
     {
         if (text == "") text = Setup.Installed ? "When the seat opens, your apps move\nto the main display." :
-            "Stop the regular Seat service before installing Lab.";
-        said.Text = text; tip.SetToolTip(said, text); said.ForeColor = bad ? Color.Firebrick : Ink.Sub;
+            "Stop the older service before installing.";
+        notice=text; RefreshNotice(); said.ForeColor = bad ? Color.Firebrick : Ink.Sub;
     }
 
     void Flash(Choice choice)
@@ -554,7 +551,7 @@ partial class SetupForm : Form
         if(RegisterRawInputDevices(new[] { Mouse, Keyboard }.Select(u => new Watch { Page = 1, Usage = u, Flags = active ? EvenInBackground : Remove, Window = active ? Handle : IntPtr.Zero }).ToArray(), 2, Marshal.SizeOf(typeof(Watch)))) watching=active;
     }
 
-    void Find(Label what, string how) { wanted = what; moved = 0; if (what == mouse) mouseId = null; else keyboardId = null; what.Text = "Listening…"; Say(how, false); ActiveControl = null; }
+    void Find(Label what, string how) { wanted = what; moved = 0; if (what == mouse) mouseId = null; else keyboardId = null; what.Text = L10n.T("Listening…"); Say(how, false); ActiveControl = null; }
 
     protected override void WndProc(ref Message m)
     {
@@ -587,7 +584,7 @@ partial class SetupForm : Form
 
     void Found(IntPtr device)
     {
-        var what = wanted; wanted = null; var path = Hardware.InputPath(device); var id = Hardware.UsbId(path); var name = Hardware.ProductName(path); var count = id == null ? 0 : UsbDevice.Count(id); what.Text = "Select Find";
+        var what = wanted; wanted = null; var path = Hardware.InputPath(device); var id = Hardware.UsbId(path); var name = Hardware.ProductName(path); var count = id == null ? 0 : UsbDevice.Count(id); what.Text = L10n.T("Select Find");
         if (id == null) Say("Use a USB cable or receiver.", true);
         else if (count != 1) Say("Connect exactly one USB device with ID " + id + ". Found " + count + ".", true);
         else if (id == Hardware.UsbId(Hardware.InputPath(clicked))) Say("Your main mouse uses this receiver. Choose another device.", true);
@@ -650,7 +647,7 @@ partial class SetupForm : Form
             }
             await Task.Run(() => Setup.Install(updated, secret));
             password.Clear();
-            done = true; UpdateList(); go.Text = "Done"; cancel.Visible = false; Say("Saved. Changes apply on the next open.", false);
+            done = true; UpdateList(); go.Text = L10n.T("Done"); cancel.Visible = false; Say("Saved. Changes apply on the next open.", false);
             foreach (Control c in table.Controls) if (c is SeatField || c is SeatSwitch || c == findMouse || c == findKeyboard) c.Enabled = false;
         }
         catch (Exception e) {
