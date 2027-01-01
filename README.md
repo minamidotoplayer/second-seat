@@ -1,108 +1,62 @@
-# Second Seat
+# Second Seat Lab
 
-Use two monitors and two local accounts on one Windows 11 PC. Each person gets a separate session and audio output. Connect two sets of USB controls for simultaneous use or switch a single mouse and keyboard between the seats.
+An isolated Windows x64 experiment based on the `desktop` branch at `dcc6175`. Lab keeps the WinForms interface, the local FreeRDP link and the Direct3D viewer. A small Rust DLL handles optional per-user services inside the existing Lab process. There is no extra resident service for Rust.
 
-This is the **desktop** branch of an independent [fork of cziberpv/second-seat](https://github.com/cziberpv/second-seat). It builds on [the 0.1.1 source](https://github.com/cziberpv/second-seat/commit/f108943f0cf6fa429e9b10295e364dd5fb21a92b) and keeps its WinUSB input path. The `main` branch tracks the upstream version at the time of the fork. The upstream installers have a different interface and device handling.
+## Try the interface first
 
-![Second Seat settings with an example display, audio output, shared input controls](media/setup.png)
+Open **SeatLabPreview.exe**. It uses sample devices and a sample account. You can try the four pages without installing Lab, signing in, saving changes or capturing your controls. The 200 Hz sample is illustrative. The real installer lists the rates Windows reports for the selected monitor and resolution.
 
-[Build and install](#build-and-install) · [Settings](#settings) · [What changes in Windows](#what-changes-in-windows) · [Tests](#tests)
+![Example of two selected options in the Lab preview](media/lab-services.png)
 
-## Settings
+## Main mouse and keyboard
 
-Open the tray menu and choose **Settings…** while the seat is closed. This branch uses English for all application text. Windows supplies hardware names and system errors in the system language.
+In **Display & input**, choose how you want to control seat 2.
 
-- **Monitor** selects the second person's screen. **Identify monitor** briefly labels it. When the seat opens, the first person's windows move off that screen. The viewer also checks for apps that open behind it. When the layout returns, it checks once more. Windows can prevent moving elevated or protected apps. Tool windows, shell overlays and hidden windows are skipped.
-- **Refresh rate** lists progressive modes for the selected monitor's current resolution. **Auto** follows Windows. The profile stores a separate choice for each display. A physical refresh rate of 200 Hz allows up to 200 refreshes per second. Actual frame delivery depends on the application and hardware.
-- **Pause on close** keeps each selected USB device inactive until the next open. **Release devices** in the tray returns them immediately. A shared receiver switches as a unit. The devices stay powered. Stopping the service also tries to return them.
-- **Windows sign-in** accepts an existing local account or a new user name. Leave the password field empty to keep a saved password for the same account.
+- **Use main mouse and keyboard only** is on by default. No USB driver reassignment is needed.
+- For separate devices, turn that option off, choose the second mouse and keyboard and enable **Allow takeover from main controls**. Turn takeover off to reserve the shortcut for another app.
+- While Lab is open, press **Ctrl + Alt + F10** on the main keyboard or choose **Control seat 2** in the Lab tray menu. If Windows keeps focus on your original application, click **Click to control seat 2** at the top of the primary screen. Dedicated controls stay active until the input window has focus and capture succeeds.
+- Press **Ctrl + Alt + F10** again or switch away with **Alt + Tab** to return. Focus loss also ends control. Lab releases pressed keys and buttons at handoff. Release and press any held controls again to use them on the receiving side.
+- **Pause on close** is separate. It keeps selected dedicated devices assigned after closing. Use **Release devices** before switching back to the regular installation.
 
-![Tray menu with paused USB devices](media/tray.png)
+![Dedicated USB with takeover enabled](media/lab-takeover.png)
 
-### One mouse and keyboard
+## User services
 
-Turn on **Share mouse and keyboard** under **Display & input**. Open the seat and press **Ctrl + Alt + F10** or choose **Switch input** in the tray. The banner on the first display indicates which seat has control. If Windows keeps your previous window in front, click **Click to control seat 2**. Press the shortcut again to return. Changing focus releases the held controls. Windows reserves some shortcuts for the local desktop.
+**Pause selected services** is off by default. Pick only features that the second user can do without. The master switch remembers your choices when turned off.
 
-Shared mode uses the first desktop's mouse and keyboard together, one seat at a time. It preserves the dedicated USB selections and skips taking devices. Reconnect any previously paused devices and choose **Release devices** to return them to Windows.
+| Option | Per-user service | Possible impact on seat 2 |
+|---|---|---|
+| Screen capture | `CaptureService` | Window or display recording may fail |
+| Game DVR | `BcastDVRUserService` | Clips and background recording may stop |
+| Connected devices | `CDPUserSvc` | Phone Link and cross-device features may disconnect |
+| Mail & calendar sync | `OneSyncSvc` | Messages and calendar updates may arrive late |
 
-### Session & apps
+About ten seconds after opening, Lab checks the selected running instances once. Rust verifies the target session, account and logon, checks the instance suffix and service host, and skips ambiguous, shared or dependent instances. There is no arbitrary service-name input, recurring shutdown loop or change to a Windows service template. See Microsoft's [per-user service documentation](https://learn.microsoft.com/en-us/windows/application-management/per-user-services-in-windows).
 
-![Example startup apps and optional Windows components](media/session.png)
+Windows can start services again on demand. **Resume user services** appears in the Lab tray menu for accepted stops. If an instance is still stopping, retry later. Lab checks ownership again before resuming. Closing the seat signs the second account out. Windows manages the next logon's instances. The Lab service log records accepted requests and pending restores. A selection does not guarantee a service was running or that any memory was freed.
 
-- The default is the ordinary Windows desktop. **Add app** selects local executable files that open under the second account at sign-in. Use **Remove** to take an app off this list. Choose trusted programs that this account can read and run.
-- **Apps only** requests a lightweight launcher as the session shell. If Windows starts Explorer, Second Seat asks that session's taskbar to exit during sign-in. This can prevent Explorer startup entries from running. Startup folders, registry entries and scheduled tasks remain intact. Programs that already started or run independently may remain open.
-- Use **Start Windows desktop** in the launcher or **Start desktop on seat 2** in the tray to bring back Explorer. Turn off **Apps only** for the next sign-in to use the standard desktop again.
-- **Close after sign-in** lets you select Widgets, Phone Link and Xbox Game Bar. This is a one-time check in the second session under its own user token. Windows can restart components.
+## Install for a live test
 
-### System
+1. Save work on seat 2. In regular Second Seat, close the seat, release any dedicated devices you plan to use and choose **Stop service**. Keep the two versions separate. The regular service has no knowledge of Lab and must stay stopped during the test.
+2. Run **SecondSeatLabSetup.exe** from the **Installer** folder of the desktop package. This local build is unsigned. Setup requests administrator approval and installs a LocalSystem service. Supply the password of an existing local second account in **System**. Lab uses a separate machine-protected secret and does not import the regular account configuration. Never put passwords in JSON.
+3. Choose the correct display, refresh rate, sound and input mode. Keep **Start service with Windows** off while evaluating. **Reduce RDP CPU usage** is on by default. **Apps only** and **Pause selected services** are off. Select **Install**, then **Open seat** in the Lab tray menu.
+4. Save any work before choosing **Close seat**. Verify that controls and displays are back, release dedicated devices, then choose **Stop service** in Lab. Restart the regular version with its original shortcut. To try Lab again when regular Seat is stopped, use **Start Second Seat Lab**. Remove only **Second Seat Lab** in Windows Installed apps when done.
 
-![Service and sign-in controls](media/system.png)
+Lab has its own service `SeatLab`, program directory `%ProgramFiles%\SeatLab`, settings and recovery records in `%ProgramData%\SeatLab`, and separate tray, pipe and GPU resource names. Lab checks for a running regular service and overlapping parked devices. It still uses the same Windows child-session facility, display configuration and physical USB stack. Opening a seat can temporarily change display and RDP settings and assign dedicated USB drivers. Never run both versions at once. If recovery is pending, resolve it in the version that made the changes.
 
-- **Start service with Windows** controls service startup at boot and the tray icon at sign-in. Leave this off for manual startup. The second account only signs in when you open the seat.
-- To shut down Second Seat, save your work on the second desktop and choose **Close seat**, then **Stop service**. To start the service and tray again, open **Start Second Seat** on the first user's desktop. Accept the Windows administrator prompt. Service control is also available through the installed `Setup.exe` with `/start-service` or `/stop-service`.
-- **Reduce RDP CPU usage** spaces out acknowledgements on the unused asynchronous graphics stream. The local GPU path keeps the selected display mode. Check CPU use, memory and frame times on your hardware. Turn it off if input or display performance degrades.
+## Build and verification
 
-## Build and install
+Use x64 MSVC, the Windows SDK, .NET Framework 4.8, Cargo with the x64 MSVC Rust toolchain, and the patched FreeRDP 3.35.1 dependencies described in [AGENTS.md](AGENTS.md). This source archive omits third-party binaries, build outputs and machine-specific state. Build FreeRDP with `build-freerdp.cmd` after preparing those sources. Run `build.cmd` from a clean Lab checkout. The Rust project has no third-party crates and builds offline with its lockfile.
 
-Use Windows x64, Visual Studio Build Tools with Desktop development with C++, CMake, Ninja, and the .NET Framework compiler. See [the build guide](AGENTS.md) for the patched FreeRDP 3.x, OpenSSL and zlib dependencies.
-
-```powershell
-git clone --branch desktop https://github.com/minamidotoplayer/second-seat.git
-Set-Location second-seat
-# Prepare the dependencies in steps 1 and 2 of AGENTS.md first.
-.\build.cmd
-```
-
-1. Save work on both desktops. Close any active seat before updating. Closing a seat signs the other user out.
-2. Run the locally built `SecondSeatSetup.exe`. Review the changes below before accepting the administrator prompt.
-3. Choose a display, refresh rate and audio output. Enable **Share mouse and keyboard**, or use **Find** for each dedicated device.
-4. In **System**, choose a separate local Windows account with a password. Select **Install**, then **Open seat** in the tray.
-
-For an existing installation, running the built installer with `/quiet` and **no profile argument** updates the program while retaining its settings. This restarts the service. Keep your personal `seat.json`, logs and credentials out of Git.
-
-## Runtime
-
-The service and tray stay available while the seat is closed. Opening the seat starts three more processes. The link handles sign-in and input. Two media workers handle picture and sound, one in each Windows session. WASAPI runs on its own threads. Apps only adds a launcher. Windows, the second user's apps and transient helpers for display changes are separate from these five processes.
-
-Input readers reuse their buffers. The default profile does no periodic game scans. The viewer batches window changes that arrive together during app launches. The RDP client retains frame acknowledgements while the visible picture travels over a shared GPU texture. See the [original engineering notes](FINDINGS.md) for the tradeoffs.
-
-The FreeRDP patch keeps large reassembled messages in a separate pool so that queued channel packets can reuse small buffers. After a patch update, apply the current patch to a clean FreeRDP source tree and rebuild the libraries before running `build.cmd`.
-
-## What changes in Windows
-
-This software installs a service running as LocalSystem. It stores the second account's password using Windows DPAPI with access restricted to administrators and LocalSystem. Use it only on a PC you control.
-
-| Change | Lifetime |
-|---|---|
-| Child sessions, display layout and compositor frame interval | While the seat is open. The service records the prior settings for recovery. |
-| UAC prompts appear on the interactive desktop instead of the secure desktop | While a dedicated USB seat is open. This reduces prompt isolation. Shared input leaves the setting unchanged. |
-| Selected USB devices use Microsoft's WinUSB driver | Until closed, or until explicitly released if paused. |
-| Seat service, tray autostart and crash dump settings | The installer creates a desktop shortcut. Automatic startup is optional. Uninstalling removes the service and its shortcut. |
-| The local account and its membership in Remote Desktop Users | Remain after uninstalling. |
-
-If a device fails to return, reconnect it and choose **Release devices**. If necessary restart the Seat service. Removing Second Seat in Windows Settings leaves the account and its files.
-
-## Tests
-
-Run these commands from the repository root. They exercise the HID decoder, profile and recovery logic, input release on focus loss, application and session checks, media arguments and window placement geometry. They do not start a child session or change USB drivers.
+Run these from Windows PowerShell in the Lab checkout. The preview test opens a sample form off-screen.
 
 ```powershell
-.\tests\input.cmd
-.\tests\settings.cmd
-.\tests\windows.cmd
-.\tests\pools.cmd
+foreach ($test in 'input','settings','windows','media','link','pools','rust') {
+    & ".\tests\$test.cmd"
+    if ($LASTEXITCODE) { throw "$test failed" }
+}
+powershell.exe -NoProfile -STA -File .\tests\package.ps1
+powershell.exe -NoProfile -STA -File .\tests\preview.ps1
 ```
 
-The pool test needs the built WinPR libraries. It checks message contents and compares the total capacity of shared and separate buffers for simulated packet queues. The numbers cover only the test streams. To measure the whole process, compare private working sets during comparable live sessions.
-
-Live validation requires a separate Windows sign-in and two monitors. Use spare USB devices for the dedicated mode. Check audio routing, actual frame delivery, input isolation and recovery on the target machine before relying on the build.
-
-## Compatibility
-
-This branch targets Windows 11 Pro and a single child session. Driver switching requires distinct USB identifiers. Dedicated mode requires USB. Shared input uses Windows mouse and keyboard events. Signing out of the first account also closes the second. Game compatibility varies, especially for titles using kernel anti-cheat. The build is unsigned.
-
-The original project's [demonstration](media/second-seat.mp4) and [technical findings](FINDINGS.md) refer to upstream builds. No performance guarantee is implied for this branch.
-
-## License
-
-[MIT](LICENSE). Original project by [cziberpv and contributors](https://github.com/cziberpv/second-seat). See [third-party notices](THIRD-PARTY.txt).
+[Verification notes](RESULTS.md) describe what the tests measure and what needs live testing. See [LICENSE](LICENSE) and [THIRD-PARTY.txt](THIRD-PARTY.txt) for licensing.

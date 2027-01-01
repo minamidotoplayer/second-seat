@@ -14,7 +14,7 @@ OpenSSL 4.1.1 builds too; we have not run it.
 
 ## 0. Talk to the person first
 
-If `Get-Service Seat` finds a service, the program is already installed, and installing with a new `seat.json` replaces its settings. Ask first.
+Treat the existing Seat installation as independent. Keep stable settings, sources, credentials, devices and sessions untouched. The Lab copy uses SeatLab. Explicit approval is required to stop a live seat or install this experiment.
 
 You are about to install a service that runs as SYSTEM, signs in a second account and optionally takes dedicated USB input devices while the seat is open. Shared mode keeps input attached to Windows. Tell them that, and settle these with them, because you cannot know the answers:
 
@@ -27,11 +27,11 @@ You are about to install a service that runs as SYSTEM, signs in a second accoun
 
 If the wrong keyboard is taken, close the seat and choose **Release devices**. A paused keyboard stays inactive until released or used by the seat again.
 
-**This fork.** Build the `desktop` branch for its English settings window, WinUSB input handling and combined media workers. The original project's prebuilt releases use a different code path.
+**Lab copy.** Build the experiment/rust branch locally. The preview uses sample data. See README.md for installation, recovery and limits.
 
 ## 1. Tools
 
-Goal: a C++ compiler, CMake, Ninja, git.
+Goal: a C++ compiler, CMake, Ninja, git and x64 MSVC Rust with cargo.exe on PATH.
 
 Check: `vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`
 (in `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer`) prints a folder.
@@ -57,105 +57,17 @@ Goal: `freerdp\dist` with `include`, `lib` and `bin`, built from source with our
 Goes wrong: CMake cannot find OpenSSL or zlib (look at the layout of `ssl`), or an option was renamed in a newer FreeRDP (the options in
 `build-freerdp.cmd` only switch off what we do not need; drop the one it complains about).
 
-## 3. Build
+## 3. Build and verify
 
-Run `.\build.cmd`. It ends with `BUILT`. Goal: `dist` with `Seat.exe`, `seatview.exe`, `seateye.exe`, `seatlink.dll` and the libraries,
-and `SecondSeatSetup.exe`, which carries all of `dist` inside.
+Run `build.cmd` from the Lab checkout. The expected outputs are `SecondSeatLabSetup.exe`, `SeatLabPreview.exe` and `dist` with `SeatLab.exe` and `seatlab.dll`. The DLL implements the fixed per-user service policy. Keep the bit positions aligned with `src/SeatLab.cs`.
 
-Check that `seatlink.dll` finds everything it needs. `0` means a DLL is missing in `dist`, usually zlib or OpenSSL under another name:
-
-```powershell
-Add-Type -Name N -Namespace W -MemberDefinition '[DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);'
-[W.N]::LoadLibraryEx("$PWD\dist\seatlink.dll", [IntPtr]::Zero, 8)
-```
-
-## 4. The second account
-
-The setup creates it if there is no account with this name. In our test VM the seat opened with a brand-new account right away. If Windows
-shows its first-run screens instead, the person signs in to it once the normal way and **signs out**, not just switches back.
-
-## 5. seat.json
-
-The person can run `SecondSeatSetup.exe` and choose everything in its window. To do it without the window, copy `seat.example.json` to `seat.json`.
-
-| Key | Meaning | Where to find it |
-|---|---|---|
-| `user`, `password` | The second account. The setup encrypts the password (DPAPI, readable by administrators) and deletes this file. Let the person type it in themselves | |
-| `monitor` | A unique part of the monitor's device path, such as `AOC2790` | `Get-PnpDevice -Class Monitor -PresentOnly`, second part of `InstanceId`. For two identical monitors take the `UID…` at its end |
-| `size`, `scale` | The seat's resolution and desktop scale in percent | The recommended values in Settings > Display with that monitor selected, or ask |
-| `devices` | `vid:pid` of the seat's keyboard and mouse, USB only. Each must match exactly one connected device, so two identical mice will not do | `Get-PnpDevice -Class Mouse,Keyboard -PresentOnly`, `VID_` and `PID_` in `InstanceId` |
-| `sound` | A unique part of the output's name. Empty: the default output of the PC | `Get-PnpDevice -Class AudioEndpoint -PresentOnly`. If two outputs have the same name, rename one in Settings > Sound |
-| `refreshRates` | Optional per-display refresh rate in Hz. Omit a monitor to follow Windows | Settings > Refresh rate |
-| `pauseDevices` | USB IDs to keep inactive after closing | Settings > Pause on close |
-| `shareInput` | Switch one mouse and keyboard between sessions. Leaves stored USB IDs intact | Display & input |
-| `appsOnly` | Use the launcher and request Explorer exit in the child session | Session & apps |
-| `startApps` | Up to 24 local absolute paths to executable files for the child account | Session & apps |
-| `stopComponents` | Optional subset of `Widgets`, `PhoneExperienceHost` and `GameBar` to close once | Session & apps |
-| `reduceCpu` | Pace acknowledgements on the extra RDP graphics stream | System |
-| `autoStart` | Configure the service and tray during setup. Read the actual service startup type when editing | System |
-| `tune` | Leave `gfx=1 ack=1`. Other values crashed things, see FINDINGS | |
-| `hold`, `games` | Optional: while one of `games` runs in the seat, the file `hold` exists. For pausing background GPU jobs | |
-
-## 6. Install
-
-In the first person's own session, one UAC prompt:
-
-```powershell
-(Start-Process "$PWD\SecondSeatSetup.exe" "/quiet `"$PWD\seat.json`"" -Wait -PassThru).ExitCode; Get-Content "$env:TEMP\second-seat-setup.log"
-```
-
-It ends with `0` and `installed`, and a tray icon appears. `/quiet` without a file updates the program and keeps the settings; close the seat first.
-
-## 7. Open it and check
-
-The tray icon opens and closes the seat. You can do the same, from the first person's session:
-
-```powershell
-function Send-Seat([string]$Command) {
-    $pipe = New-Object IO.Pipes.NamedPipeClientStream '.', 'seat', 'InOut'; $pipe.Connect(3000)
-    $in = New-Object IO.StreamReader $pipe; $out = New-Object IO.StreamWriter $pipe; $out.AutoFlush = $true
-    $in.ReadLine()
-    if ($Command) { $out.WriteLine($Command); do { $line = $in.ReadLine(); $line } until ($line -match '^(Open|Closed|Parked|Failed)\|') }
-    $pipe.Dispose()
-}
-Send-Seat          # current state: Closed|
-Send-Seat open     # ends with Open| after about 10 seconds. Only when closed
-Send-Seat close    # signs the second person out, warn them
-Send-Seat release  # return paused devices to Windows
-```
-
-It works when `C:\ProgramData\Seat\service.log` says `open in session N on <monitor>`, `log\show.log` keeps counting `shown` while something
-moves in the seat, and the person confirms the rest: their mouse and keyboard act only on the second monitor, sound comes out of the
-second headphones. Only a human can check that. Ask.
-
-After `Send-Seat close`, check the log for `restored` and `closed`. Paused devices stay inactive in the Parked state until the next open or `Send-Seat release`.
-
-## 8. When it does not open
-
-Read `service.log` first, then `log\link.log` and `log\freerdp.log`.
-
-| In the log | Meaning | Do |
-|---|---|---|
-| `Looking for the monitor`, `Signing in as …`, `Waiting for the desktop`, `Taking the mouse and keyboard`, `Starting input and picture` | The steps, in this order | The last one shows where it stopped |
-| `Monitor … not found` | | It is off, or `monitor` is wrong |
-| `Windows did not let … in, code …` | Windows refused the sign-in | Check the password by signing in normally. If it is right, look at event 226 in *Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational*: `0x80070005` means this Windows build does not allow another user in a child session. Update Windows |
-| `… code 0002000c` | Remote Desktop Services do not listen yet | Wait a little after a reboot, try again |
-| `The desktop did not appear` | | See step 4 |
-| `found N devices, need exactly one` | `devices` matches none or several | Fix the `vid:pid`, or use another device |
-| `did not return`, `Windows did not take back` | A device was not given back | Replug it, restart the `Seat` service. By hand: remove the device in Device Manager, scan for hardware changes |
-| `The service is not responding` (tray) | It is not running | `Get-Service Seat`, start it. If `Seat.exe` is gone, Defender took it, see README. Whether to allow it is the person's decision |
-
-`C:\ProgramData\Seat\seat.json` holds the settings after the install and can be edited there while the seat is closed.
-
-Uninstall: Settings > Apps, or `SecondSeatSetup.exe /remove /quiet`. It leaves the account in *Remote Desktop Users* and leaves the account itself.
-
-Stuck, or fixed something others will hit too? Report fork-specific problems to the maintainer of github.com/minamidotoplayer/second-seat with the Windows build, the end of
-`service.log` and what you changed. Remove account names from the logs first, and ask the person before posting.
+Use the offline tests in README.md before any live work. Keep live sign-in, service changes and device switching separate from these checks. Do not copy a production configuration, password or service journal to Lab. Initial setup uses an existing local account and the interactive form.
 
 ## Working on the code
 
 | File | What it does |
 |---|---|
+| `SeatLab.cs`, `rust/src` | Isolation checks, explicit per-user service controls and logon verification |
 | `SeatService.cs` | The service: the whole open and close sequence, restore after a crash, watching the parts |
 | `SeatLink.cs`, `seatlink.cpp` | A process in the first session that connects to the child session through FreeRDP |
 | `SeatInput.cs`, `UsbDevice.cs` | Mouse and keyboard: switching to WinUSB and back, HID reports to RDP input |
