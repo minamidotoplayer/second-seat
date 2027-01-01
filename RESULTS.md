@@ -22,8 +22,8 @@ The GDI result covers a single bitmap on the undecoded RDPGFX path. Legacy graph
 - Settings persistence, per-monitor selection, input routing, USB recovery, application filtering, tray notifications and window placement.
 - Six-page preview with both input modes, takeover preference, service switches, selection persistence and a close-only preview action.
 - Ten Rust tests for account and logon checks, allowlisted names, changing service hosts, pending stops, idempotent resume and Windows restarts. A separate read-only inventory check verified service enumeration and identity lookup.
-- Native library loading, calls from the packaged C# runtime into both read-only Rust lookup functions and hash comparison of all 23 embedded files. The earlier runtime refused concurrent startup with the regular service running.
-- The compact panel passed 204 command-policy checks and 30 checks of settings validation, serialization and invalid requests. Synthetic tests covered status transitions, cancellation, draft retention, read-only tabs, action routing and viewer timing. Live inspection verified the closed state, saved display profile and inline navigation without issuing a seat command or rewriting the profile.
+- Native library loading, calls from the packaged C# runtime into both read-only Rust lookup functions and hash comparison of all 24 embedded files. The earlier runtime refused concurrent startup with the regular service running.
+- The compact panel passed 204 command-policy checks and 30 checks of settings validation, serialization and invalid requests. Synthetic tests covered status transitions, cancellation, draft retention, read-only tabs, action routing and viewer timing. Placement checks covered a negative origin, an off-screen panel, edge clamping and a smaller work area. Live inspection verified the closed state, saved display profile and inline navigation without issuing a seat command or rewriting the profile.
 - The real installer form enumerated 180 Hz and 200 Hz displays. In-memory selections survived switching monitors. No display mode was applied.
 
 ## Live measurements
