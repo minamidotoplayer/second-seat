@@ -15,9 +15,11 @@ class Board
 
     public void Show(Phase phase, string text) { lock (this) { line = phase + "|" + text.Replace('\r', ' ').Replace('\n', ' '); version++; Monitor.PulseAll(this); } }
 
-    public string Next(ref long seen, int wait)
+    public void Disconnect() { lock (this) Monitor.PulseAll(this); }
+
+    public string Next(ref long seen, Func<bool> disconnected)
     {
-        lock (this) { if (seen == version) Monitor.Wait(this, wait); if (seen == version) return null; seen = version; return line; }
+        lock (this) { while (seen == version && !disconnected()) Monitor.Wait(this); if (seen == version) return null; seen = version; return line; }
     }
 }
 
@@ -43,7 +45,7 @@ static class Pipes
 
 class SeatDoor
 {
-    public const string Name = "seat";
+    public const string Name = "seat-lab";
     readonly SecurityIdentifier owner; readonly Board board; readonly Action<string, uint> command;
 
     public SeatDoor(SecurityIdentifier owner, Board board, Action<string, uint> command)
@@ -68,9 +70,9 @@ class SeatDoor
         {
             try { string line; var from = Pipes.Reader(pipe); while ((line = from.ReadLine()) != null) command(line, session); }
             catch (IOException) { } catch (ObjectDisposedException) { }
-            Volatile.Write(ref gone, true);
+            Volatile.Write(ref gone, true); board.Disconnect();
         }) { IsBackground = true }.Start();
-        try { using (pipe) { var to = Pipes.Writer(pipe); while (!Volatile.Read(ref gone)) { var line = board.Next(ref seen, 1000); if (line != null) to.WriteLine(line); } } }
+        try { using (pipe) { var to = Pipes.Writer(pipe); Func<bool> disconnected = () => Volatile.Read(ref gone); while (!disconnected()) { var line = board.Next(ref seen, disconnected); if (line != null) to.WriteLine(line); } } }
         catch (IOException) { } catch (ObjectDisposedException) { }
     }
 }

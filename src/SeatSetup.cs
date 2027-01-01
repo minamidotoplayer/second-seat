@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.DirectoryServices.AccountManagement;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
@@ -22,9 +21,9 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Second Seat setup")]
-[assembly: AssemblyProduct("Second Seat")]
-[assembly: AssemblyVersion("0.1.1.0")]
+[assembly: AssemblyTitle("Second Seat Lab setup")]
+[assembly: AssemblyProduct("Second Seat Lab")]
+[assembly: AssemblyVersion("0.1.1.1")]
 
 class Choice
 {
@@ -140,34 +139,28 @@ static class Account
     {
         var known = Local().FirstOrDefault(u => u.Key.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (known.Value == owner.Value) throw new Exception("The second seat needs an account of its own, not the one you are using now.");
-        if (known.Key == null) Create(name, password);
+        if (known.Key == null) throw new Exception("Choose an existing second Windows account.");
         IntPtr token; if (!LogonUserW(name, ".", password, 2, 0, out token)) throw new Exception("Windows did not accept this account: " + new Win32Exception().Message + "."); CloseHandle(token);
     }
 
-    static void Create(string name, string password)
-    {
-        using (var here = new PrincipalContext(ContextType.Machine)) using (var who = new UserPrincipal(here) { SamAccountName = name, PasswordNeverExpires = true })
-        {
-            who.SetPassword(password); who.Save();
-            using (var users = GroupPrincipal.FindByIdentity(here, IdentityType.Sid, "S-1-5-32-545")) { users.Members.Add(who); users.Save(); }
-        }
-    }
+
 }
 
 static class Setup
 {
-    const string Dumps = @"SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\svchost.exe", Programs = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SecondSeat", Autostart = @"\Software\Microsoft\Windows\CurrentVersion\Run";
-    static readonly string Bin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Seat"), Me = Assembly.GetExecutingAssembly().Location, Kept = Path.Combine(Bin, "Setup.exe");
-    static readonly string Crash = Path.Combine(Files.Data, "crash"), Settings = Path.Combine(Files.Data, "seat.json");
-    static readonly SecurityIdentifier LocalSystem = Sid("S-1-5-18"), Admins = Sid("S-1-5-32-544"), Users = Sid("S-1-5-32-545"), Network = Sid("S-1-5-20");
+    const string Programs = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SecondSeatLab", Autostart = @"\Software\Microsoft\Windows\CurrentVersion\Run";
+    static readonly string Bin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SeatLab"), Me = Assembly.GetExecutingAssembly().Location, Kept = Path.Combine(Bin, "Setup.exe");
+    static readonly string Settings = Path.Combine(Files.Data, "seat.json");
+    static readonly SecurityIdentifier LocalSystem = Sid("S-1-5-18"), Admins = Sid("S-1-5-32-544"), Users = Sid("S-1-5-32-545");
     static readonly JavaScriptSerializer json = new JavaScriptSerializer();
-    public static readonly string Log = Path.Combine(Path.GetTempPath(), "second-seat-setup.log");
+    public static readonly string Log = Path.Combine(Path.GetTempPath(), "second-seat-lab-setup.log");
 
     static SecurityIdentifier Sid(string s) { return new SecurityIdentifier(s); }
-    static ServiceController Service() { return ServiceController.GetServices().FirstOrDefault(s => s.ServiceName == "Seat"); }
-    public static bool Installed { get { return Service() != null; } }
+    static ServiceController Service() { return ServiceController.GetServices().FirstOrDefault(s => s.ServiceName == "SeatLab"); }
+    public static bool Preview;
+    public static bool Installed { get { return !Preview && Service() != null; } }
     public static Dictionary<string, object> Read(string path) { return json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path)); }
-    public static Dictionary<string, object> Current { get { return File.Exists(Settings) ? Read(Settings) : new Dictionary<string, object> { { "tune", "gfx=1 ack=1" } }; } }
+    public static Dictionary<string, object> Current { get { return !Preview && File.Exists(Settings) ? Read(Settings) : new Dictionary<string, object> { { "tune", "gfx=1 ack=1" }, { "reduceCpu", true }, { "shareInput", true }, { "allowTakeover", true } }; } }
     public static bool KnowsPassword { get { return File.Exists(Path.Combine(Files.Data, "secret")); } }
 
     static void Run(string exe, string arguments)
@@ -194,16 +187,16 @@ static class Setup
 
     public static bool AutoStart
     {
-        get { using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Seat"))
-            return k == null || Convert.ToInt32(k.GetValue("Start",2)) == 2; }
+        get { using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\SeatLab"))
+            return k != null && Convert.ToInt32(k.GetValue("Start",3)) == 2; }
     }
 
     static void Boot(SecurityIdentifier owner, bool enabled)
     {
-        if (AutoStart != enabled) Run("sc.exe","config Seat start= " + (enabled ? "auto" : "demand"));
+        if (AutoStart != enabled) Run("sc.exe","config SeatLab start= " + (enabled ? "auto" : "demand"));
         using (var k = Registry.Users.CreateSubKey(owner.Value + Autostart)) {
-            if (enabled) k.SetValue("Seat", "\"" + Path.Combine(Bin,"Seat.exe") + "\"");
-            else k.DeleteValue("Seat",false);
+            if (enabled) k.SetValue("SeatLab", "\"" + Path.Combine(Bin,"SeatLab.exe") + "\"");
+            else k.DeleteValue("SeatLab",false);
         }
     }
 
@@ -212,7 +205,7 @@ static class Setup
         if (!WindowsIdentity.GetCurrent().User.Equals(owner)) return;
         try {
             var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            var file = Path.Combine(desktop, "Start Second Seat.lnk");
+            var file = Path.Combine(desktop, "Start Second Seat Lab.lnk");
             if (File.Exists(file) && (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) return;
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
             dynamic link = shell.CreateShortcut(file);
@@ -221,23 +214,50 @@ static class Setup
                 if (remove) File.Delete(file);
             } else if (!remove) {
                 link.TargetPath=Kept; link.Arguments="/start-service"; link.WorkingDirectory=Bin;
-                link.IconLocation=Path.Combine(Bin,"Seat.exe") + ",0";
-                link.Description="Start Second Seat and show its tray icon"; link.Save();
+                link.IconLocation=Path.Combine(Bin,"SeatLab.exe") + ",0";
+                link.Description="Start Second Seat Lab and show its tray icon"; link.Save();
             }
         } catch (Exception e) { File.AppendAllText(Log,"Could not create or remove the shortcut. " + e.Message + "\r\n"); }
     }
 
+    internal static bool IsLabCommand(string command)
+    {
+        var prefix = "\"" + Path.Combine(Bin, "SeatLab.exe") + "\" service ";
+        return command != null && command.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) &&
+            Regex.IsMatch(command.Substring(prefix.Length), @"\AS-1-5-\d+(?:-\d+)*\z");
+    }
+
+    // Never adopt an unrelated service or replace files in a redirected directory.
+    static void CheckDestination(bool requireInstalled)
+    {
+        bool installed;
+        using (var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\SeatLab")) {
+            installed = key != null;
+            if (installed && !IsLabCommand(key.GetValue("ImagePath") as string))
+                throw new InvalidOperationException("The SeatLab service belongs to a different installation.");
+        }
+        if (requireInstalled && !installed) throw new InvalidOperationException("Install Second Seat Lab first.");
+        foreach (var path in new[] { Bin, Files.Data, Files.Log }) {
+            if (!Directory.Exists(path)) continue;
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
+                (!installed && Directory.EnumerateFileSystemEntries(path).Any()))
+                throw new InvalidOperationException("Cannot safely use " + path + ".");
+        }
+    }
+
     static void ControlService(bool start)
     {
-        if (!Me.Equals(Kept,StringComparison.OrdinalIgnoreCase)) throw new Exception("Use the installed Second Seat shortcut.");
+        if (!Me.Equals(Kept,StringComparison.OrdinalIgnoreCase)) throw new Exception("Use the installed Second Seat Lab shortcut.");
+        CheckDestination(true);
         using (var svc = Service()) {
-            if (svc == null) throw new Exception("Install Second Seat first.");
+            if (svc == null) throw new Exception("Install Second Seat Lab first.");
             var limit = TimeSpan.FromSeconds(45);
             if (start) {
+                LabIsolation.RequireExclusive(json.ConvertToType<SeatConfig>(Current).ActiveDevices);
                 if (svc.Status == ServiceControllerStatus.StopPending) svc.WaitForStatus(ServiceControllerStatus.Stopped,limit);
                 if (svc.Status == ServiceControllerStatus.Stopped) svc.Start();
                 svc.WaitForStatus(ServiceControllerStatus.Running,limit);
-                Process.Start("explorer.exe","\"" + Path.Combine(Bin,"Seat.exe") + "\"");
+                Process.Start("explorer.exe","\"" + Path.Combine(Bin,"SeatLab.exe") + "\"");
             } else {
                 var state = Files.Changed();
                 if (state != null && !state.Inactive) throw new Exception("Close the second seat first.");
@@ -255,6 +275,7 @@ static class Setup
     static void Quiet(bool updating = false)
     {
         var pending = Files.Changed();
+        if (pending != null) LabIsolation.RequireExclusive(pending.devices.ToArray());
         if (pending != null && (!pending.Inactive || (!pending.parked && !(updating && OfflineOnly(pending))))) throw new Exception("Close the seat and release the devices in the tray first.");
         var service = Service(); if (service != null && service.Status != ServiceControllerStatus.Stopped) { service.Stop(); service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30)); }
         var remaining = Files.Changed();
@@ -263,7 +284,7 @@ static class Setup
             if (service != null && service.Status == ServiceControllerStatus.Stopped) service.Start();
             throw new Exception("Reconnect the devices and choose Release devices in the tray.");
         }
-        foreach (var p in Process.GetProcessesByName("Seat").Concat(Process.GetProcessesByName("seatview"))) End(p);
+        foreach (var p in Process.GetProcessesByName("SeatLab").Concat(Process.GetProcessesByName("seatview"))) End(p);
     }
 
     // The installed Setup.exe carries nothing inside and only changes the settings or removes the program.
@@ -294,10 +315,16 @@ static class Setup
     // settings == null: only the program is replaced
     public static void Install(Dictionary<string, object> settings, string password)
     {
+        if (Preview) throw new InvalidOperationException("Preview cannot install.");
+        CheckDestination(settings == null || Me.Equals(Kept,StringComparison.OrdinalIgnoreCase));
         var owner = Account.AtTheScreen(); if (settings == null && !File.Exists(Settings)) throw new Exception("Nothing is installed yet, settings are needed.");
         bool edit = settings != null && Me.Equals(Kept, StringComparison.OrdinalIgnoreCase) && Installed;
         var pending = Files.Changed();
         if (edit && pending != null && (!pending.parked || !pending.Inactive)) throw new Exception("Close the seat first.");
+        if (!edit) {
+            var next=json.ConvertToType<SeatConfig>(settings ?? Current);
+            LabIsolation.RequireExclusive(next.ActiveDevices);
+        }
         if (settings != null && password != "") Account.Ready((string)settings["user"], password, owner);
         // The service reads the profile at each open. Editing it need not restart the tray or release paused input.
         bool automatic = settings != null && settings.ContainsKey("autoStart") ? Convert.ToBoolean(settings["autoStart"]) : AutoStart;
@@ -309,16 +336,15 @@ static class Setup
         }
         Quiet(true); Unpack();
         Directory.CreateDirectory(Files.Log); Allow(Files.Data, true, LocalSystem, FileSystemRights.FullControl, Admins, FileSystemRights.FullControl, Users, FileSystemRights.ReadAndExecute); Allow(Files.Log, false, Users, FileSystemRights.Modify);
-        Directory.CreateDirectory(Crash); Allow(Crash, false, Network, FileSystemRights.Modify); if (settings != null) Save(settings, password, owner);
-        using (var k = Registry.LocalMachine.OpenSubKey(Dumps)) if (k == null) using (var fresh = Registry.LocalMachine.CreateSubKey(Dumps)) { fresh.SetValue("DumpFolder", Crash); fresh.SetValue("DumpType", 2); fresh.SetValue("DumpCount", 2); }
+        if (settings != null) Save(settings, password, owner);
 
-        var exe = Path.Combine(Bin, "Seat.exe");
-        Run("sc.exe", (Installed ? "config" : "create") + " Seat binPath= \"\\\"" + exe + "\\\" service " + owner.Value + "\" start= " + (automatic ? "auto" : "demand") + " DisplayName= \"Second Seat\"");
-        Run("sc.exe", "failure Seat reset= 86400 actions= restart/2000/restart/5000/restart/30000");
+        var exe = Path.Combine(Bin, "SeatLab.exe");
+        Run("sc.exe", (Installed ? "config" : "create") + " SeatLab binPath= \"\\\"" + exe + "\\\" service " + owner.Value + "\" start= " + (automatic ? "auto" : "demand") + " DisplayName= \"Second Seat Lab\"");
+        Run("sc.exe", "failure SeatLab reset= 86400 actions= restart/2000/restart/5000/restart/30000");
         Boot(owner,automatic); Shortcut(owner,false);
         using (var k = Registry.LocalMachine.CreateSubKey(Programs))
         {
-            foreach (var v in new Dictionary<string, string> { { "DisplayName", "Second Seat" }, { "DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3) }, { "DisplayIcon", exe }, { "Publisher", "second-seat contributors" },
+            foreach (var v in new Dictionary<string, string> { { "DisplayName", "Second Seat Lab" }, { "DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3) }, { "DisplayIcon", exe }, { "Publisher", "second-seat contributors" },
                 { "URLInfoAbout", "https://github.com/minamidotoplayer/second-seat" }, { "ModifyPath", "\"" + Kept + "\"" }, { "UninstallString", "\"" + Kept + "\" /remove" }, { "QuietUninstallString", "\"" + Kept + "\" /remove /quiet" } }) k.SetValue(v.Key, v.Value);
             k.SetValue("NoRepair", 1); k.SetValue("EstimatedSize", (int)(Directory.GetFiles(Bin).Sum(f => new FileInfo(f).Length) / 1024));
         }
@@ -327,9 +353,9 @@ static class Setup
 
     public static void Remove()
     {
-        var owner = Account.AtTheScreen(); Quiet(); Shortcut(owner,true); if (Installed) Run("sc.exe", "delete Seat");
-        bool ours; using (var k = Registry.LocalMachine.OpenSubKey(Dumps)) ours = k != null && (string)k.GetValue("DumpFolder") == Crash; if (ours) Registry.LocalMachine.DeleteSubKey(Dumps);
-        using (var k = Registry.Users.OpenSubKey(owner.Value + Autostart, true)) if (k != null) k.DeleteValue("Seat", false); Registry.LocalMachine.DeleteSubKey(Programs, false); StepOut();
+        CheckDestination(true);
+        var owner = Account.AtTheScreen(); Quiet(); Shortcut(owner,true); if (Installed) Run("sc.exe", "delete SeatLab");
+        using (var k = Registry.Users.OpenSubKey(owner.Value + Autostart, true)) if (k != null) k.DeleteValue("SeatLab", false); Registry.LocalMachine.DeleteSubKey(Programs, false); StepOut();
         foreach (var folder in new[] { Bin, Files.Data }) if (Directory.Exists(folder)) Patiently(() => Directory.Delete(folder, true));
     }
 
@@ -348,21 +374,22 @@ static class Setup
         try
         {
             Application.EnableVisualStyles();
+            CheckDestination(remove);
             if (args.Length == 1 && (args[0] == "/start-service" || args[0] == "/stop-service")) { ControlService(args[0] == "/start-service"); return 0; }
             if (!quiet && !remove) { Application.Run(new SetupForm()); return 0; }
             if (remove)
             {
-                if (!quiet && MessageBox.Show("Remove Second Seat? The Windows account of the second person and their files stay.", "Second Seat", MessageBoxButtons.OKCancel) != DialogResult.OK) return 0;
-                Remove(); if (!quiet) MessageBox.Show("Second Seat is removed.", "Second Seat");
+                if (!quiet && MessageBox.Show("Remove Second Seat Lab? The Windows account of the second person and their files stay.", "Second Seat Lab", MessageBoxButtons.OKCancel) != DialogResult.OK) return 0;
+                Remove(); if (!quiet) MessageBox.Show("Second Seat Lab is removed.", "Second Seat Lab");
             }
             else
             {
-                var file = args.FirstOrDefault(a => !a.StartsWith("/")); var settings = file == null ? null : Read(file);
-                Install(settings, settings == null ? "" : (string)settings["password"]); if (file != null) File.Delete(file);
+                if (args.Length != 1) throw new Exception("Lab accepts /quiet only for an existing Lab profile. Use the installer for first setup.");
+                Install(null, "");
             }
             File.AppendAllText(Log, remove ? "removed" : "installed"); return 0;
         }
-        catch (Exception e) { File.AppendAllText(Log, "FAILED " + e); if (!quiet) MessageBox.Show(e.Message, "Second Seat", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+        catch (Exception e) { File.AppendAllText(Log, "FAILED " + e); if (!quiet) MessageBox.Show(e.Message, "Second Seat Lab", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
     }
 }
 
@@ -381,7 +408,7 @@ partial class SetupForm : Form
     readonly Label mouse = new Label(), keyboard = new Label(), said = new Label(), about = new Label();
     readonly Button findMouse = new SeatButton("Find", "find", "light"), findKeyboard = new SeatButton("Find", "find", "light");
     readonly Button go = new SeatButton(Setup.Installed ? "Save changes" : "Install", "check", "main");
-    readonly Dictionary<string, object> settings = Setup.Current; readonly SecurityIdentifier owner = Account.AtTheScreen();
+    readonly Dictionary<string, object> settings = Setup.Current; readonly SecurityIdentifier owner = Setup.Preview ? null : Account.AtTheScreen();
     string mouseId, keyboardId; IntPtr clicked; Label wanted; int moved; bool done;
 
     public SetupForm()
@@ -389,6 +416,11 @@ partial class SetupForm : Form
         profile = new JavaScriptSerializer().ConvertToType<SeatConfig>(settings);
         if (profile.refreshRates == null) profile.refreshRates = new Dictionary<string, int>();
         Design();
+        if (Setup.Preview) {
+            ShowPreview();
+            return;
+        }
+        user.DropDownStyle=ComboBoxStyle.DropDownList;
         user.TextChanged += (s, e) => Explain();
         monitor.DropDown += (s, e) => Fill(monitor, Hardware.SpareMonitors(), null); sound.DropDown += (s, e) => Fill(sound, Hardware.Sounds(), null);
         monitor.SelectedIndexChanged += (s, e) => FillRates();
@@ -411,6 +443,24 @@ partial class SetupForm : Form
         FillRates();
         if (monitor.Items.Count == 0) Say("Connect and turn on a second monitor.", true);
         else Say("", false);
+    }
+
+    void ShowPreview()
+    {
+        Text = "Second Seat Lab  /  Preview";
+        monitor.Items.Add(new Choice { Name="Gaming Display", Value="LAB", Path="LAB#", Size=new Size(1920,1080) });
+        monitor.SelectedIndex=0;
+        foreach (var hz in new[] {200,180,165,144,120,60}) refresh.Items.Add(new Choice { Name=hz+" Hz", Value=hz.ToString() });
+        refresh.SelectedIndexChanged+=(s,e)=>UpdatePreview();
+        refresh.SelectedIndex=0;
+        sound.Items.Add(new Choice { Name="Windows default", Value="" }); sound.SelectedIndex=0;
+        user.Text="Player 2"; user.Enabled=password.Enabled=false;
+        about.Text="Sign-in is available in the Lab installer.";
+        mouse.Text=keyboard.Text="Sample device";
+        identify.Enabled=false;
+        go.Text="Close preview"; go.Click+=(s,e)=>Close(); cancel.Visible=false;
+        said.Text="Preview only. Nothing is installed or saved.";
+        ShowPage(2);
     }
 
     bool Shared { get { return mouseId != null && mouseId == keyboardId; } }
@@ -438,7 +488,7 @@ partial class SetupForm : Form
     void Explain()
     {
         var name = user.Text.Trim(); var exists = user.Items.Cast<string>().Any(u => u.Equals(name, StringComparison.OrdinalIgnoreCase));
-        about.Text = name == "" ? "Choose a local account or type a new name." : !exists ? "A new account named " + name + " will be created." : Remembered ? "Leave blank to keep your saved password." : "Enter the Windows password for " + name + ".";
+        about.Text = name == "" ? "Choose an existing local account." : !exists ? "Choose an existing account from the list." : Remembered ? "Leave blank to keep your saved password." : "Enter the Windows password for " + name + ".";
     }
 
     void Fill(ComboBox box, List<Choice> choices, string chosen)
@@ -452,12 +502,13 @@ partial class SetupForm : Form
     void Say(string text, bool bad)
     {
         if (text == "") text = Setup.Installed ? "When the seat opens, your apps move\nto the main display." :
-            "Installs a Windows service and changes USB drivers while the seat is in use.";
+            "Stop the regular Seat service before installing Lab.";
         said.Text = text; tip.SetToolTip(said, text); said.ForeColor = bad ? Color.Firebrick : Ink.Sub;
     }
 
     void Flash(Choice choice)
     {
+        if (Setup.Preview) return;
         var screen = choice == null ? null : Hardware.ScreenOf(choice); if (screen == null) return;
         var sign = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Bounds = screen.Bounds, BackColor = Ink.Rail, TopMost = true, ShowInTaskbar = false };
         sign.Controls.Add(new Label { Text = "02  /  " + choice.Name, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Ink.Orange, Font = new Font("Bahnschrift", 44, FontStyle.Bold) });
@@ -466,7 +517,7 @@ partial class SetupForm : Form
 
     protected override void OnHandleCreated(EventArgs e)
     {
-        base.OnHandleCreated(e); const int EvenInBackground = 0x100; const ushort Mouse = 2, Keyboard = 6;
+        base.OnHandleCreated(e); if (Setup.Preview) return; const int EvenInBackground = 0x100; const ushort Mouse = 2, Keyboard = 6;
         RegisterRawInputDevices(new[] { Mouse, Keyboard }.Select(u => new Watch { Page = 1, Usage = u, Flags = EvenInBackground, Window = Handle }).ToArray(), 2, Marshal.SizeOf(typeof(Watch)));
     }
 
@@ -510,7 +561,7 @@ partial class SetupForm : Form
 
     async Task Install()
     {
-        var screen = monitor.SelectedItem as Choice; var ear = sound.SelectedItem as Choice; var missing = Missing(screen, ear); if (missing != null) { ShowPage(missing.Contains("Windows") ? 2 : 0); Say(missing, true); return; }
+        var screen = monitor.SelectedItem as Choice; var ear = sound.SelectedItem as Choice; var missing = Missing(screen, ear); if (missing != null) { ShowPage(missing.Contains("Windows") ? 3 : 0); Say(missing, true); return; }
         var rate = refresh.SelectedItem as Choice; int selected = rate == null ? 0 : int.Parse(rate.Value);
         int current;
         if (selected != 0 && !Hardware.Rates(screen, out current).Contains(selected)) { ShowPage(0); FillRates(); Say("This mode is no longer available. Choose a different refresh rate.", true); return; }
@@ -518,11 +569,13 @@ partial class SetupForm : Form
         if (Was("monitor") != screen.Value) { updated["size"] = screen.Size.Width + "x" + screen.Size.Height; updated["scale"] = screen.Scale; }
         updated["monitor"] = screen.Value; updated["sound"] = ear.Value; updated["user"] = user.Text.Trim();
         updated["shareInput"] = sharedInput.Checked;
+        updated["allowTakeover"] = takeover.Checked;
         updated["appsOnly"] = onlyApps.Checked;
         updated["startApps"] = apps.Items.Cast<string>().ToArray();
         updated["stopComponents"] = SeatApps.Optional.Where((name,index)=>optional[index].Checked).ToArray();
         updated["reduceCpu"] = lowCpu.Checked;
         updated["autoStart"] = autoService.Checked;
+        SaveUserServices(updated);
         if (!sharedInput.Checked || (mouseId != null && keyboardId != null)) {
             updated["devices"] = new[] { mouseId, keyboardId }.Distinct().ToArray();
             updated["pauseDevices"] = new[] { pauseMouse.Checked ? mouseId : null, pauseKeyboard.Checked ? keyboardId : null }.Where(x => x != null).Distinct().ToArray();
@@ -538,5 +591,16 @@ partial class SetupForm : Form
         }
         catch (Exception e) { File.AppendAllText(Setup.Log, "FAILED " + e); Say(e.Message, true); }
         saving = false; table.Enabled = true;
+    }
+}
+
+
+static class LabPreview
+{
+    [STAThread] static void Main()
+    {
+        Setup.Preview=true;
+        Application.EnableVisualStyles();
+        Application.Run(new SetupForm());
     }
 }

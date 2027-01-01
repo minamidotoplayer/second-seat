@@ -34,7 +34,7 @@ static class SeatApps
         public void Dispose() { foreach (var p in Items) p.Dispose(); }
     }
     public static bool HasDesktop(uint id, bool custom)
-    { return Running("explorer",id) || (custom && Running("Seat",id)); }
+    { return Running("explorer",id) || (custom && Running("SeatLab",id)); }
 
     static void Note(string line)
     {
@@ -77,7 +77,7 @@ static class SeatApps
         }
         if (context == null || !IsTarget(mine,context.session,context.owner)) return;
         bool first;
-        using (var guard = new Mutex(true, @"Local\SecondSeatWorkspace", out first)) {
+        using (var guard = new Mutex(true, @"Local\SecondSeatLabWorkspace", out first)) {
             if (!first) return;
             var profile = Files.Config();
             var apps = (profile.startApps ?? new string[0]).Where(ValidProgram).Distinct(StringComparer.OrdinalIgnoreCase).Take(24).ToArray();
@@ -129,11 +129,11 @@ sealed class AppShelf : Form
     readonly Label state = new Label { ForeColor=Color.LightGray, Height=42, Width=394 };
     public AppShelf(string[] apps,int started)
     {
-        Text = "Second Seat"; BackColor = Color.FromArgb(27,32,37); ForeColor = Color.White;
+        Text = "Second Seat Lab"; BackColor = Color.FromArgb(27,32,37); ForeColor = Color.White;
         Font = new Font("Segoe UI",10.5f); StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(464,242 + Math.Min(6,apps.Length)*50); MaximizeBox = false;
         FormBorderStyle = FormBorderStyle.FixedSingle;
-        var title = new Label { Text="Second Seat", Font=new Font("Bahnschrift",22,FontStyle.Bold), ForeColor=Color.White };
+        var title = new Label { Text="Second Seat Lab", Font=new Font("Bahnschrift",22,FontStyle.Bold), ForeColor=Color.White };
         title.SetBounds(25,20,400,43); Controls.Add(title);
         state.Text = apps.Length == 0 ? "Choose startup apps in the first seat's Settings." : started + " of " + apps.Length + " apps started. Select an app to launch it again.";
         state.Location=new Point(28,66); Controls.Add(state);

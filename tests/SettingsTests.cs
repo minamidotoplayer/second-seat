@@ -7,9 +7,70 @@ class SettingsTests
 {
     static int errors;
     static void Check(bool ok, string what) { if (!ok) { Console.WriteLine("FAIL " + what); errors++; } }
+    static void CheckLab(JavaScriptSerializer json)
+    {
+        var programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var command="\"" + System.IO.Path.Combine(programFiles,"SeatLab","SeatLab.exe") + "\" service S-1-5-21-1-2-3-1001";
+        Check(Setup.IsLabCommand(command) && !Setup.IsLabCommand(command.Replace("SeatLab","Seat")) &&
+            !Setup.IsLabCommand(command+" extra") && !Setup.IsLabCommand(null), "only update this Lab installation");
+        var dedicated = new SeatConfig { devices=new[]{"AAAA:0001","BBBB:0002"} };
+        Check(dedicated.InputCommands().SequenceEqual(new[]{"devices AAAA:0001 BBBB:0002"}),"dedicated seats can opt out of takeover");
+        dedicated.allowTakeover=true;
+        var both = json.Deserialize<SeatConfig>(json.Serialize(dedicated));
+        Check(both.InputCommands().SequenceEqual(new[]{"devices AAAA:0001 BBBB:0002","shared"}),"temporary takeover keeps dedicated devices available");
+        both.shareInput=true; both.allowTakeover=false;
+        Check(both.InputCommands().SequenceEqual(new[]{"shared"}) && both.ActiveDevices.Length==0,"main devices alone never claim USB");
+        Check(SeatDoor.Name=="seat-lab" && System.IO.Path.GetFileName(Files.Data)=="SeatLab", "lab namespace");
+        Check(!json.Deserialize<SeatConfig>("{}").pauseUserServices, "service pause defaults off");
+        var profile=new SeatConfig {userServices=new[]{"CDPUserSvc","unknown","TermService","CaptureService","CDPUserSvc"}};
+        Check(profile.ServiceMask==0, "master off keeps choices inactive");
+        profile.pauseUserServices = true;
+        Check(json.Deserialize<SeatConfig>(json.Serialize(profile)).ServiceMask==5,"allowlist and profile round trip");
+        Check(UserServices.Mask(true,new[]{"OneSyncSvc","BcastDVRUserService"})==10 && UserServices.Mask(true,null)==0, "service bit layout");
+        Check(UserServices.Mask(true,new[]{"CaptureService_abc","AudioSrv","Seat","SeatLab","WinDefend","TermService"})==0,"no instance names or common services");
+        var state=new Changed {owner=1,session=6,logon=1234,serviceSuffix=0x187};
+        Check(UserServices.Matches(state,1,6,1234),"session matches");
+        Check(!UserServices.Matches(state,1,6,2222) && !UserServices.Matches(state,6,1,1234),"reject recycled and swapped IDs");
+        var steps=new List<string>();
+        Action<Changed> save=x=>steps.Add("save "+x.serviceRequest+"/"+x.pausedServices);
+        UserServices.PauseChecked(state,0x105,save,(o,c,m,l,s)=>{
+            Check(o==1 && c==6 && m==5 && l==1234 && s==0x187,"verify target and masked options");
+            steps.Add("pause");return 0x104;
+        });
+        Check(steps.SequenceEqual(new[]{"save 5/0","pause","save 0/4"}),"write ahead and record only successful changes");
+        state=json.Deserialize<Changed>(json.Serialize(state));
+        UserServices.ResumeChecked(state,save,(o,c,m,l,s)=>{Check(m==4 && s==0x187,"resume only confirmed stops");return 0u;});
+        Check(state.pausedServices==4,"failed resumes remain retryable");
+        UserServices.ResumeChecked(state,save,(o,c,m,l,s)=>m);
+        UserServices.ResumeChecked(state,save,(o,c,m,l,s)=>{throw new Exception("repeated start");});
+        Check(state.pausedServices==0,"resume idempotent");
+        foreach (var invalid in new[]{new Changed(),new Changed{owner=2,session=2,logon=9,serviceSuffix=1},new Changed{owner=1,session=2,logon=0,serviceSuffix=1}}) {
+            UserServices.PauseChecked(invalid,15,save,(o,c,m,l,s)=>{throw new Exception("invalid pause");});
+        }
+        var stable = new Changed { parked=true, devices=new List<string>{"ABCD:0001"} };
+        Check(LabIsolation.Conflict(false,null,new string[0])!=null,"block running production service");
+        Check(LabIsolation.Conflict(true,stable,new string[0])==null,"parked production devices unrelated to shared mode");
+        Check(LabIsolation.Conflict(true,stable,new[]{"abcd:0001"})!=null,"block overlapping USB assignments");
+        stable.owner=9;
+        Check(LabIsolation.Conflict(true,stable,new string[0])!=null,"block live or recovering production desktop");
+
+        var board=new Board();
+        long revision=0;
+        Check(board.Next(ref revision,()=>false)=="Closed|","initial pipe message");
+        bool gone=false;
+        string next="unexpected";
+        var thread=new System.Threading.Thread(()=>{next=board.Next(ref revision,()=>System.Threading.Volatile.Read(ref gone));});
+        thread.IsBackground=true; thread.Start();
+        System.Threading.Volatile.Write(ref gone,true); board.Disconnect();
+        Check(thread.Join(1200) && next==null, "disconnected readers leave without a polling timer");
+        board.Show(Phase.Open,"test");
+        Check(board.Next(ref revision,()=>false)=="Open|test","state changes wake readers");
+    }
+
     static int Main()
     {
         var json = new JavaScriptSerializer();
+        CheckLab(json);
         var text = "{\"monitor\":\"M1\",\"devices\":[\"0001:0001\",\"0002:0002\"],\"refreshRates\":{\"M1\":200,\"M2\":144},\"pauseDevices\":[\"0001:0001\"]}";
         var seat = json.Deserialize<SeatConfig>(text);
         var saved = json.Serialize(seat);

@@ -17,7 +17,8 @@ class Child
     ~Child() { CloseHandle(handle); }
 
     public int Code { get { int code; GetExitCodeProcess(handle, out code); return code; } }
-    public bool Alive { get { return WaitForSingleObject(handle, 0) != 0; } }
+    public bool ExitedWithin(uint milliseconds) { return WaitForSingleObject(handle, milliseconds) == 0; }
+    public bool Alive { get { return !ExitedWithin(0); } }
     public void Kill() { TerminateProcess(handle, 1); WaitForSingleObject(handle, 3000); }
 }
 
@@ -31,7 +32,7 @@ static class Session
     [DllImport("wtsapi32", SetLastError = true)] static extern bool WTSQuerySessionInformationW(IntPtr server, uint session, int what, out IntPtr answer, out int size);
     [DllImport("wtsapi32")] static extern void WTSFreeMemory(IntPtr memory);
     [DllImport("wtsapi32", SetLastError = true)] static extern bool WTSEnableChildSessions(bool enable);
-    [DllImport("netapi32", CharSet = CharSet.Unicode)] static extern int NetLocalGroupAddMembers(string server, string group, int level, ref IntPtr sid, int count);
+    [DllImport("advapi32", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token, int type, IntPtr data, int length, out int used);
     [DllImport("wtsapi32", SetLastError = true)] static extern bool WTSIsChildSessionsEnabled(out bool enabled);
     [DllImport("userenv", SetLastError = true)] static extern bool CreateEnvironmentBlock(out IntPtr block, IntPtr token, bool inherit);
     [DllImport("userenv")] static extern bool DestroyEnvironmentBlock(IntPtr block);
@@ -58,13 +59,17 @@ static class Session
         try { return Marshal.ReadInt32(answer) == Off; } finally { WTSFreeMemory(answer); }
     }
 
-    // Signing in works without this group, but unlocking the seat after a dropped connection does not.
-    public static void AllowUnlock(SecurityIdentifier who)
+    // Distinguish a reconnect from a new logon that reused the session number.
+    public static ulong Logon(uint session)
     {
-        const int AlreadyThere = 1378; var group = ((NTAccount)new SecurityIdentifier(WellKnownSidType.BuiltinRemoteDesktopUsersSid, null).Translate(typeof(NTAccount))).Value.Split('\\')[1];
-        var raw = new byte[who.BinaryLength]; who.GetBinaryForm(raw, 0); var sid = Marshal.AllocHGlobal(raw.Length); Marshal.Copy(raw, 0, sid, raw.Length);
-        var answer = NetLocalGroupAddMembers(null, group, 0, ref sid, 1); Marshal.FreeHGlobal(sid);
-        if (answer != AlreadyThere) Files.Note(who + " added to " + group + ": " + answer);
+        IntPtr token;
+        if (session == 0 || !WTSQueryUserToken(session, out token)) return 0;
+        var info = Marshal.AllocHGlobal(128);
+        try {
+            int used;
+            return GetTokenInformation(token, 10, info, 128, out used) && used >= 16
+                ? unchecked((ulong)Marshal.ReadInt64(info,8)) : 0;
+        } finally { Marshal.FreeHGlobal(info); CloseHandle(token); }
     }
 
     public static bool Locked(uint session)

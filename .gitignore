@@ -3,3 +3,9 @@
 /seat.json
 /SecondSeatSetup.exe
 __pycache__/
+
+/SecondSeatLabSetup.exe
+/SeatLabPreview.exe
+/.lab-temp/
+/rust/target/
+/output/

@@ -11,7 +11,7 @@ using Microsoft.Win32.SafeHandles;
 
 static class UsbDevice
 {
-    static readonly Guid Door = new Guid("5EA70001-2212-4A1E-9C35-0D15EA5E5EA7");
+    static readonly Guid Door = new Guid("49AD5527-3AFD-4735-B85B-4A13103901A7");
 
     [StructLayout(LayoutKind.Sequential)] struct Node { public int Size; public Guid Class; public uint Inst; public IntPtr Reserved; }
     [StructLayout(LayoutKind.Sequential)] struct Opening { public int Size; public Guid Class; public int Flags; public IntPtr Reserved; }
@@ -111,6 +111,13 @@ static class UsbDevice
     }
 
     static bool Wait(Func<bool> ready, int seconds) { for (int i = 0; i < seconds * 10; i++) { if (ready()) return true; Thread.Sleep(100); } return false; }
+
+    public static bool UsesWinUsb(string id)
+    {
+        bool used = false;
+        With(id, (set, node, name) => used = Service(name).Equals("WINUSB",StringComparison.OrdinalIgnoreCase));
+        return used;
+    }
 
     public static bool Claimed(string id)
     {

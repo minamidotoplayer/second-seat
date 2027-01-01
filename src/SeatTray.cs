@@ -94,8 +94,9 @@ class SeatTray : ApplicationContext
     readonly NotifyIcon icon = new NotifyIcon { Visible = true }; readonly Control ui = new Control();
     readonly ToolStripMenuItem state = new ToolStripMenuItem { Enabled = false }, act = new ToolStripMenuItem();
     readonly ToolStripMenuItem release = new ToolStripMenuItem("Release devices"), settings = new ToolStripMenuItem("Settings…");
-    readonly ToolStripMenuItem stop = new ToolStripMenuItem("Stop service"), swap = new ToolStripMenuItem("Switch input    Ctrl + Alt + F10"),
+    readonly ToolStripMenuItem stop = new ToolStripMenuItem("Stop service"), swap = new ToolStripMenuItem("Control seat 2    " + SharedInput.Shortcut),
         desktop = new ToolStripMenuItem("Start desktop on seat 2");
+    readonly ToolStripMenuItem resume = new ToolStripMenuItem("Resume user services");
     readonly System.Windows.Forms.Timer blink = new System.Windows.Forms.Timer { Interval = 450 };
     Phase phase = Phase.Closed; bool lit = true, known; volatile StreamWriter service; readonly SeatPause pause = new SeatPause();
 
@@ -103,7 +104,8 @@ class SeatTray : ApplicationContext
     {
         ui.CreateControl(); var handle = ui.Handle;
         var menu = new SeatMenu(state, act, release, settings);
-        menu.Extra(swap,desktop,stop);
+        menu.Extra(swap,desktop,resume,stop);
+        resume.Click += (s,e) => Ask("resume-services");
         icon.ContextMenuStrip = menu;
         swap.Click += (s,e) => { SharedInput.AllowFromTray(); Ask("switch"); };
         desktop.Click += (s,e) => Ask("desktop");
@@ -115,7 +117,7 @@ class SeatTray : ApplicationContext
         settings.Click += (s, e) =>
         {
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Files.Bin, "Setup.exe")) { UseShellExecute = true }); }
-            catch (System.ComponentModel.Win32Exception ex) { if (ex.NativeErrorCode != 1223) icon.ShowBalloonTip(5000, "Second Seat", ex.Message, ToolTipIcon.Error); }
+            catch (System.ComponentModel.Win32Exception ex) { if (ex.NativeErrorCode != 1223) icon.ShowBalloonTip(5000, "Second Seat Lab", ex.Message, ToolTipIcon.Error); }
         };
         blink.Tick += (s, e) => { lit = !lit; Draw(); };
         Show(Phase.Failed, "The service is not responding"); new Thread(Listen) { IsBackground = true }.Start();
@@ -131,7 +133,7 @@ class SeatTray : ApplicationContext
                 if (p.ExitCode == 0 && !start) { icon.Visible=false; icon.Dispose(); ExitThread(); return; }
             }
         } catch (System.ComponentModel.Win32Exception e) {
-            if (e.NativeErrorCode != 1223) icon.ShowBalloonTip(5000, "Second Seat", e.Message,ToolTipIcon.Error);
+            if (e.NativeErrorCode != 1223) icon.ShowBalloonTip(5000, "Second Seat Lab", e.Message,ToolTipIcon.Error);
         }
         stop.Enabled = act.Enabled = true;
     }
@@ -160,18 +162,20 @@ class SeatTray : ApplicationContext
         var fell = now == Phase.Failed && service != null && phase != Phase.Failed && known; phase = now;
         pause.Observe(service == null ? (Phase?)null : now);
         var name = now == Phase.Open ? "Open" : now == Phase.Opening ? "Opening" : now == Phase.Closing ? "Closing" : now == Phase.Failed ? "Error" : now == Phase.Parked ? "Devices paused" : "Closed";
-        state.Text = "Second Seat · " + name + (text == "" ? "" : " · " + text); icon.Text = state.Text.Length < 64 ? state.Text : state.Text.Substring(0, 62) + "…";
+        state.Text = "Second Seat Lab · " + name + (text == "" ? "" : " · " + text); icon.Text = state.Text.Length < 64 ? state.Text : state.Text.Substring(0, 62) + "…";
         act.Text = now == Phase.Open ? "Close seat" : now == Phase.Opening ? "Cancel" : now == Phase.Failed ? "Try again" : "Open seat"; act.Enabled = now != Phase.Closing;
         release.Visible = now == Phase.Parked || now == Phase.Failed && File.Exists(Path.Combine(Files.Data, "changed.json"));
         settings.Enabled = SeatConfig.CanStop(now);
         stop.Visible = service != null && settings.Enabled;
-        desktop.Visible = swap.Visible = false;
-        if (service == null) { act.Text = "Start service"; state.Text = icon.Text = "Second Seat · Offline"; }
+        resume.Visible = desktop.Visible = swap.Visible = false;
+        if (service == null) { act.Text = "Start service"; state.Text = icon.Text = "Second Seat Lab · Offline"; }
         if (now == Phase.Open) try {
-            var profile = Files.Config(); swap.Visible = profile.shareInput; desktop.Visible = profile.appsOnly;
+            var profile = Files.Config(); swap.Visible = profile.CanUseMainInput; desktop.Visible = profile.appsOnly;
+            var journal = Files.Changed();
+            resume.Visible = journal != null && journal.pausedServices != 0;
         } catch (Exception) { }
         blink.Enabled = now == Phase.Opening || now == Phase.Closing; lit = true; Draw();
-        if (fell) icon.ShowBalloonTip(15000, "Second Seat", text, ToolTipIcon.Warning);
+        if (fell) icon.ShowBalloonTip(15000, "Second Seat Lab", text, ToolTipIcon.Warning);
     }
 
     void Draw()
@@ -197,7 +201,7 @@ class SeatTray : ApplicationContext
 
     public static void Run()
     {
-        bool first; using (new Mutex(true, @"Local\SeatTray", out first)) { if (!first) return; SetProcessDpiAwarenessContext((IntPtr)(-4)); Application.EnableVisualStyles(); Application.Run(new SeatTray()); }
+        bool first; using (new Mutex(true, @"Local\SeatLabTray", out first)) { if (!first) return; SetProcessDpiAwarenessContext((IntPtr)(-4)); Application.EnableVisualStyles(); Application.Run(new SeatTray()); }
     }
 }
 
